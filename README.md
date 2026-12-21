@@ -1,106 +1,110 @@
 # Desk Buddy
 
-A desk clock with water reminders and a 25-minute timer. It also has a hidden note mode.
+A small Wi‑Fi desktop companion built from the Momo feature set and the Desk Buddy message service. It has animated mood eyes, a clock, local weather, a phone-based setup portal, offline recovery, a focus timer, 45-minute water reminders, Telegram tap alerts, and private notes that stay in the website history.
 
-## Parts
+## Parts and case
+
 | Part | Notes |
 |---|---|
-| ESP32-C3 SuperMini / Mini | check your board's pin labels |
-| 0.96" SSD1306 OLED, I2C, 128x64 | 4 pins |
-| TTP223 touch sensor | 3 pins |
-| USB-C cable (data) and 5V charger | powers the bot |
-| Thin wires, soldering iron, hot glue | |
-| 3D printed case | files in `case/` |
+| ESP32-C3 SuperMini / Mini | Check the exact board pin labels |
+| 0.96" SSD1306 OLED, I²C, 128×64 | 4 pins |
+| TTP223 capacitive touch sensor | 3 pins |
+| USB-C data cable and 5V charger | Powers the bot |
+| Thin wires, soldering iron, hot glue | For assembly |
+| 3D printed case | Editable OpenSCAD and STL files in `case/` |
 
-USB power is used on purpose. A battery needs a suitable regulator and charger board, so add it only as a later upgrade.
-## Case
-Original design, in `case/`: `shell.stl` and `back.stl`, about 41 x 41 x 36 mm.
-It is sized from typical part dimensions and has **not been test printed**.
-Measure your OLED, touch board and ESP32 first. If they differ, edit the numbers at the top of
-`desk_buddy_case.scad` in OpenSCAD and export again.
+USB power is used for this version. A battery needs a suitable regulator and charger board, so add it only as a later upgrade.
 
-- Print PLA, 0.2 mm layers, both parts flat as exported, no supports expected (check the slicer preview).
-- OLED: glass into the front pocket, fix the board edges with hot glue.
-- Touch sensor: flat under the roof, pad side touching the plastic. Test before gluing.
-- ESP32: between the floor rails, USB port facing the back. A dab of glue stops it moving when you plug in.
-- Solder thin wires; plug-in jumper wires may not fit.
+The case is about 41 × 41 × 36 mm and has not been test printed. Measure your OLED, touch board and ESP32 first. Adjust the numbers at the top of `case/desk_buddy_case.scad` if needed.
+
+- Print PLA at 0.2 mm layers. Check the slicer preview for supports and fit.
+- Seat the OLED glass in the front pocket.
+- Place the touch pad under the roof and test it before gluing.
+- Put the ESP32 between the floor rails, with its USB port facing back.
 
 ## Wiring
+
 | Part pin | ESP32-C3 |
 |---|---|
-| OLED VCC | 3V3 |
-| OLED GND | GND |
-| OLED SDA | GPIO 5 |
-| OLED SCL | GPIO 6 |
-| Touch VCC | 3V3 |
-| Touch GND | GND |
-| Touch I/O | GPIO 4 |
+| OLED VCC / GND | 3V3 / GND |
+| OLED SDA / SCL | GPIO 5 / GPIO 6 |
+| TTP223 VCC / GND | 3V3 / GND |
+| TTP223 I/O | GPIO 4 |
 
-## 1. Server
-Test on your laptop (Linux/macOS/Git Bash):
+## 1. Run the website and server
 
-    cd server
-    cp .env.example .env     # then edit .env
-    npm start
+For local development:
 
-The server reads `server/.env` by itself. `.env` is never committed.
+```sh
+cd server
+cp .env.example .env
+# Fill in SENDER_KEY and DEVICE_KEY in server/.env
+npm start
+```
 
-For durable message history on Render, create a Neon Postgres database and set `DATABASE_URL`
-in the Render service's Environment settings to Neon's pooled connection string. Keep it secret.
-The server creates its message and status tables on startup and imports messages from local
-`data.json` if the Neon messages table is empty. Without `DATABASE_URL`, it uses local
-`data.json` storage, which is useful for the simulator but may be lost when a host restarts.
-The sender and device keys remain separate from the database connection string.
+Open http://localhost:3000. The sender key is saved only in that browser. Notes are stored in Neon on Render and remain in the history. Set the pooled Neon connection string as `DATABASE_URL`. Keep `SENDER_KEY`, `DEVICE_KEY`, `TELEGRAM_BOT_TOKEN`, and `TELEGRAM_CHAT_ID` secret.
 
-Open http://localhost:3000.
-To go online, deploy the `server` folder to Render or Railway with start command `npm start`,
-and add the same variables in the host's Environment settings (your `.env` file is not uploaded).
-Free hosting may sleep or erase data.json on restart, so a message can be lost or delayed.
+The server also serves the Desk Buddy case preview and STL files for the interactive model viewer.
 
-### Phone alert for taps (optional)
-1. In Telegram, message **@BotFather**, send `/newbot` and copy the token.
-2. Open your new bot and send it any message.
-3. Open `https://api.telegram.org/bot<TOKEN>/getUpdates` and copy the number in `"chat":{"id":...}`.
-4. Set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`. Keep the token secret.
+## 2. Telegram phone alert
 
-## 2. Firmware
-1. Install Arduino IDE, then add the **esp32 by Espressif** boards package, version **2.0.9** (the version this code was compiled with).
-2. Library Manager: install **U8g2**, **WiFiManager** (tzapu), **ArduinoJson** (version 7).
-3. Copy `firmware/desk_buddy/config.example.h` to `config.h` and fill it in.
-4. Board: **ESP32C3 Dev Module**. Set **USB CDC On Boot: Enabled**. Upload.
-5. If upload fails, hold BOOT while plugging in, then upload again.
+On the real device, two quick taps send the configured Telegram message. In the Render service environment set:
 
-## 3. Wi-Fi at her home
-On first start, join the `DeskBuddy` network from a phone and pick the home Wi-Fi.
-It needs 2.4 GHz. The password is stored on the bot.
+- `TELEGRAM_BOT_TOKEN`
+- `TELEGRAM_CHAT_ID`
 
-## 4. Controls
-| Touch | Action |
+The bot must already have been started in Telegram. A failed Telegram request does not block device messages or the OLED.
+
+## 3. Firmware upload
+
+1. Install Arduino IDE and the Espressif ESP32 board package.
+2. Install **U8g2**, **WiFiManager** by tzapu, and **ArduinoJson 7**.
+3. Copy `firmware/desk_buddy/config.example.h` to `config.h`; set the Render URL and device key.
+4. Select **ESP32C3 Dev Module**, enable **USB CDC On Boot**, then upload.
+5. If upload fails, hold BOOT while plugging the board in and retry.
+
+## 4. Wi‑Fi setup
+
+If Desk Buddy does not connect to its saved Wi‑Fi, it opens the **DeskBuddy-Setup** hotspot:
+
+- Password: `12345678`
+- Setup page: `192.168.4.1`
+- Use a 2.4 GHz network.
+
+Enter the home Wi‑Fi, then detect the phone location or enter latitude and longitude manually. Desk Buddy stores Wi‑Fi and location on the ESP32. It syncs its clock with NTP and fetches local temperature, humidity, wind and conditions from Open‑Meteo without a weather API key. Weather refreshes every 10 minutes.
+
+## 5. Touch controls
+
+| Screen / gesture | Action |
 |---|---|
-| 1 tap on eyes | Happy mood for 5 seconds |
-| 2 quick taps | send a quiet Telegram "thinking of you" alert |
-| 3 quick taps | Angry mood for 5 seconds |
-| no touch for 60 seconds | Sad/tired eyes for 20 seconds, then Normal |
-| hold on eyes for about 1 second | open the clock |
-| tap on clock / timer | switch between clock and timer |
-| hold on timer for about 1 second | start / stop the 25-minute timer |
-| tap, tap, hold about 1 second | show the hidden note |
-| any touch while a note shows | hide at once |
+| Eyes · one tap | Happy for 5 seconds |
+| Eyes · two quick taps | Send a Telegram “thinking of you” alert |
+| Eyes · three quick taps | Angry for 5 seconds |
+| Eyes · no touch for 60 seconds | Sad/tired eyes for 20 seconds, then Normal |
+| Hold for 5 seconds from eyes | Open the clock |
+| Clock · one tap | Open weather |
+| Clock · three quick taps | Open Desk Buddy’s focus timer |
+| Timer · one tap | Return to clock |
+| Timer · hold for about 1 second | Start or stop a 25-minute focus session |
+| Tap · tap · hold about 1 second | Reveal the newest private note |
+| Any touch while a note is open | Hide it immediately |
 
-Mood returns to Normal after its display time. The eyes screen shows the current mood and Online/Offline Wi-Fi state.
+Moods return to Normal after their display time. The normal eyes blink and wander. Clock and weather screens return to the face after 10 seconds without interaction.
 
-The note also hides by itself after 15 seconds (the first 3 are a heart).
-The only sign of a new note is one tiny dot in the bottom-right corner.
+## 6. Offline behavior
 
-## How hidden is it?
-- Nothing about love shows until the secret pattern is entered. Change the pattern in config.h.
-- Anyone who learns the pattern, or has your sender key, can see or send notes.
-- The connection is encrypted but the bot does not verify the server's certificate.
-- Keep the GitHub repo private. Keep photos and names off the case.
+The eyes and touch interactions keep working without internet. The clock keeps its last synced time, weather shows **OFFLINE**, and Wi‑Fi reconnects in the background about once a minute. Message sync and Telegram alerts resume when Wi‑Fi returns.
 
-## Test before gifting
-- [ ] Clock shows the right time
-- [ ] Single tap, double tap and the secret pattern all behave
-- [ ] A note sent from your phone arrives within 30 seconds
-- [ ] Touching the sensor hides it instantly
-- [ ] Runs for two full days without freezing
+## 7. Private notes
+
+Messages sent from the site stay in the Neon history with their opened status. The OLED shows the newest note after the hidden touch pattern, displays a heart for three seconds, and hides the note after 15 seconds. Touching the sensor hides it sooner. The screen gives a tiny dot when there is an unread note.
+
+## Before gifting
+
+- [ ] Clock and date are correct
+- [ ] Setup hotspot accepts the home 2.4 GHz Wi‑Fi
+- [ ] Weather shows the chosen location
+- [ ] Single, double and triple taps work
+- [ ] Hidden note arrives and can be hidden immediately
+- [ ] Telegram alert arrives on two quick taps
+- [ ] Test runs without freezing
