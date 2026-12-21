@@ -2,39 +2,105 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Notes</title>
+<title>Desk Buddy</title>
 <style>
-  body{font-family:system-ui,sans-serif;max-width:420px;margin:0 auto;padding:16px}
-  input,textarea,button{width:100%;box-sizing:border-box;font-size:16px;padding:10px;margin:6px 0}
+  :root{color-scheme:light dark;font-family:system-ui,sans-serif}*{box-sizing:border-box}body{max-width:960px;margin:0 auto;padding:20px;color:#20232b;background:#f4f5f8}h1,h2,p{margin-top:0}h1{margin-bottom:4px}.subtle,.hint{color:#626978;font-size:14px}.layout{display:grid;grid-template-columns:minmax(280px,1fr) minmax(300px,1fr);gap:18px;margin-top:20px}.card{background:white;border:1px solid #dfe2e8;border-radius:16px;padding:18px;box-shadow:0 4px 18px #1b223008}.wide{grid-column:1/-1}label{font-size:14px;font-weight:600}input,textarea,button{width:100%;font:inherit;padding:11px;margin:6px 0;border:1px solid #c9ced8;border-radius:9px}textarea{resize:vertical}button{cursor:pointer;background:#222b42;color:white;border:0;font-weight:650}button.secondary{background:#e8ebf1;color:#20232b}button.small{width:auto;padding:7px 10px;font-size:13px}button:active{transform:translateY(1px)}.keyrow{display:flex;gap:8px;align-items:center}.keyrow input{flex:1}.status{min-height:22px;margin:8px 0}.history{display:grid;gap:8px;max-height:340px;overflow:auto}.message{padding:11px;border:1px solid #e1e4ea;border-radius:10px}.message p{white-space:pre-wrap;overflow-wrap:anywhere;margin:5px 0}.badge{font-size:12px;padding:3px 8px;border-radius:99px;background:#edf0f5}.device{width:100%;max-width:370px;margin:12px auto 18px;padding:16px 26px 20px;background:#252a32;border:5px solid #414751;border-radius:30px;box-shadow:0 12px 24px #1218242b}.screen{height:190px;background:#c7d7bd;color:#172018;border:8px solid #101411;border-radius:5px;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;padding:10px;font-family:monospace;overflow:hidden}.clock{font-size:45px;line-height:1}.date{font-size:14px;margin-top:12px}.timer{font-size:44px}.note{font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.35}.heart{font-size:48px}.dot{position:absolute;width:6px;height:6px;border-radius:50%;background:#172018;right:9px;bottom:9px}.screenbox{position:relative}.controls{display:grid;grid-template-columns:1fr 1fr;gap:8px}.controls button{margin:0}.screenfoot{text-align:center;color:#dce1e9;font-size:12px;margin:10px 0 0}.pattern{font-family:monospace;letter-spacing:3px;color:#4a5262}.empty{color:#6b7280;padding:12px;text-align:center}@media(max-width:720px){body{padding:12px}.layout{grid-template-columns:1fr}.wide{grid-column:auto}}
 </style>
-<h2>Notes</h2>
-<input id="key" type="password" placeholder="Key">
-<textarea id="text" maxlength="80" rows="3" placeholder="Message (80 characters)"></textarea>
-<button id="send">Send</button>
-<button id="check">Check status</button>
-<p id="out"></p>
+<h1>Desk Buddy</h1><p class="subtle">Send a note and preview the device before you build it.</p>
+<div class="layout">
+  <section class="card">
+    <h2>Send a note</h2>
+    <label for="key">Sender key</label>
+    <div class="keyrow"><input id="key" type="password" placeholder="SENDER_KEY" autocomplete="current-password"><button id="forget" class="secondary small" type="button">Forget</button></div>
+    <p class="hint">Saved in this browser so you don’t have to enter it each time.</p>
+    <label for="text">Message</label><textarea id="text" maxlength="80" rows="3" placeholder="Message (up to 80 characters)"></textarea>
+    <button id="send">Send message</button><p id="out" class="status" aria-live="polite"></p>
+  </section>
+  <section class="card">
+    <h2>Device simulation</h2>
+    <p class="hint">Try the clock, timer and hidden note screen. Short/hold buttons act like touching the sensor.</p>
+    <div class="device"><div class="screenbox"><div id="screen" class="screen"></div></div><p class="screenfoot">128 × 64 OLED preview</p></div>
+    <div class="controls"><button id="short" class="secondary">Short touch</button><button id="hold" class="secondary">Hold touch</button></div>
+    <p class="hint">Secret sequence: <span class="pattern">short · short · hold</span> (default firmware pattern)</p>
+    <button id="demo" class="secondary">Load sample message</button>
+    <button id="refresh" class="secondary">Refresh messages and status</button><p id="deviceStatus" class="status" aria-live="polite"></p>
+  </section>
+  <section class="card wide"><h2>Message history</h2><div id="history" class="history"><div class="empty">Enter your sender key and refresh to load messages.</div></div></section>
+</div>
 <script>
 const $ = (id) => document.getElementById(id);
+const KEY_STORE = 'desk-buddy-sender-key';
+$('key').value = localStorage.getItem(KEY_STORE) || '';
+$('key').addEventListener('input', () => localStorage.setItem(KEY_STORE, $('key').value));
+$('forget').onclick = () => { localStorage.removeItem(KEY_STORE); $('key').value = ''; $('out').textContent = 'Saved key cleared from this browser.'; };
 const api = async (url, opts = {}) => {
-  const r = await fetch(url, { ...opts, headers: { 'x-key': $('key').value } });
+  const r = await fetch(url, { ...opts, headers: { 'x-key': $('key').value, ...(opts.headers || {}) } });
   const data = await r.json();
-  if (!r.ok) throw new Error(data.error);
+  if (!r.ok) throw new Error(data.error || `Request failed (${r.status})`);
   return data;
 };
 const time = (t) => t ? new Date(t).toLocaleString() : 'never';
-const run = (fn) => async () => {
-  try { await fn(); } catch (e) { $('out').textContent = e.message; }
+const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let state = {screen:'CLOCK', sequence:'', sequenceTimer:0, revealAt:0, timerEnd:0, timerRunning:false, messages:[]};
+let latestClock = new Date();
+function drawScreen(){
+  const el=$('screen'), now=new Date(); latestClock=now;
+  if(state.screen==='SECRET'){
+    const elapsed=Date.now()-state.revealAt;
+    if(elapsed>15000){state.screen='CLOCK'; drawScreen(); return;}
+    if(elapsed<3000){el.innerHTML='<span class="heart">♥</span>';return;}
+    const m=state.messages[state.messages.length-1];
+    el.innerHTML=`<span class="note">♥<br>${m?escapeHtml(m.text):'Missing you'}</span>`;
+    return;
+  }
+  if(state.screen==='TIMER'){
+    let left=state.timerRunning?Math.max(0,state.timerEnd-Date.now()):25*60*1000;
+    if(state.timerRunning&&left===0){state.timerRunning=false;state.screen='CLOCK';el.innerHTML='<span>Take a break</span>';setTimeout(drawScreen,1800);return;}
+    el.innerHTML=`<span class="timer">${String(Math.floor(left/60000)).padStart(2,'0')}:${String(Math.floor(left/1000)%60).padStart(2,'0')}</span><span>${state.timerRunning?'focus':'hold to start'}</span>`;return;
+  }
+  el.innerHTML=`<span class="clock">${now.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',hour12:false})}</span><span class="date">${now.toLocaleDateString([], {weekday:'short',day:'2-digit',month:'short'})}</span>${state.messages.some(m=>!m.read)?'<span class="dot"></span>':''}`;
+}
+function renderHistory(){
+  const box=$('history');
+  if(!state.messages.length){box.innerHTML='<div class="empty">No messages yet.</div>';return;}
+  box.innerHTML=[...state.messages].reverse().map(m=>`<article class="message"><span class="badge">${m.read?'Opened':'Not opened'}</span><span class="hint"> · ${escapeHtml(time(m.createdAt))}</span><p>${escapeHtml(m.text)}</p></article>`).join('');
+}
+async function refresh(){
+  if(!$('key').value){$('deviceStatus').textContent='Enter your sender key to sync messages; use Load sample message to try the simulator without connecting.';return;}
+  try{
+    const s=await api('/api/status');
+    state.messages=s.messages||[]; renderHistory(); drawScreen();
+    $('deviceStatus').textContent=`Bot last checked in: ${time(s.lastSeen)}. Last touch alert: ${time(s.taps?.[0])}.`;
+  }catch(e){$('deviceStatus').textContent=e.message;}
+}
+$('send').onclick=async()=>{
+  try{await api('/api/message',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:$('text').value})});$('text').value='';$('out').textContent='Sent. It was added to your history.';await refresh();}
+  catch(e){$('out').textContent=e.message;}
 };
-$('send').onclick = run(async () => {
-  await api('/api/message', { method: 'POST', body: JSON.stringify({ text: $('text').value }) });
-  $('text').value = '';
-  $('out').textContent = 'Sent';
-});
-$('check').onclick = run(async () => {
-  const s = await api('/api/status');
-  $('out').textContent =
-    `${s.text ? (s.unread ? 'Not opened yet' : 'Opened') : 'No message'}. ` +
-    `Bot online: ${time(s.lastSeen)}. Last tap: ${time(s.taps[0])}.`;
-});
+$('refresh').onclick=refresh;
+$('demo').onclick=()=>{
+  state.messages=[{id:-1,text:'I hope this makes you smile today.',createdAt:new Date().toISOString(),read:false}];
+  renderHistory();drawScreen();$('deviceStatus').textContent='Sample mode: this note is only in the simulator and is not sent to the server.';
+};
+function touch(kind){
+  if(state.screen==='SECRET'){state.screen='CLOCK';state.sequence='';drawScreen();return;}
+  state.sequence+=kind;
+  clearTimeout(state.sequenceTimer);
+  state.sequenceTimer=setTimeout(async()=>{
+    const p=state.sequence;state.sequence='';
+    if(p==='SSL'){
+      const newest=state.messages[state.messages.length-1];state.screen='SECRET';state.revealAt=Date.now();drawScreen();
+      if(newest&&!newest.read){
+        if(newest.id<0){newest.read=true;renderHistory();drawScreen();}
+        else try{await api('/api/simulation/read',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:newest.id})});await refresh();state.screen='SECRET';drawScreen();}
+        catch(e){$('deviceStatus').textContent=`Simulation only: ${e.message}`;}
+      }
+    }else if(p==='SS'){ $('deviceStatus').textContent='Simulated double tap: silent “thinking of you” (no Telegram sent).'; }
+    else if(p==='S'){state.screen=state.screen==='CLOCK'?'TIMER':'CLOCK';drawScreen();}
+    else if(p==='L'&&state.screen==='TIMER'){state.timerRunning=!state.timerRunning;state.timerEnd=Date.now()+25*60*1000;drawScreen();}
+  },720);
+}
+$('short').onclick=()=>touch('S');$('hold').onclick=()=>touch('L');
+refresh();drawScreen();setInterval(()=>{if(state.screen!=='SECRET')drawScreen();},1000);setInterval(refresh,15000);
 </script>
 </html>

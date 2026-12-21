@@ -45,6 +45,13 @@ Test on your laptop (Linux/macOS/Git Bash):
 
 The server reads `server/.env` by itself. `.env` is never committed.
 
+For durable message history on Render, create a Neon Postgres database and set `DATABASE_URL`
+in the Render service's Environment settings to Neon's pooled connection string. Keep it secret.
+The server creates its message and status tables on startup and imports messages from local
+`data.json` if the Neon messages table is empty. Without `DATABASE_URL`, it uses local
+`data.json` storage, which is useful for the simulator but may be lost when a host restarts.
+The sender and device keys remain separate from the database connection string.
+
 Open http://localhost:3000.
 To go online, deploy the `server` folder to Render or Railway with start command `npm start`,
 and add the same variables in the host's Environment settings (your `.env` file is not uploaded).

@@ -11,16 +11,84 @@ try {
   }
 } catch (e) { if (e.code !== 'ENOENT') throw e; }
 
-const { SENDER_KEY, DEVICE_KEY, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, PORT = 3000 } = process.env;
+const { SENDER_KEY, DEVICE_KEY, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, DATABASE_URL, PORT = 3000 } = process.env;
 if (!SENDER_KEY || !DEVICE_KEY || SENDER_KEY.length < 12 || DEVICE_KEY.length < 12) {
   console.error('Set SENDER_KEY and DEVICE_KEY (12+ characters each).');
   process.exit(1);
 }
 
 const FILE = process.env.DATA_FILE || path.join(__dirname, 'data.json');
-let db = { id: 0, text: '', unread: false, taps: [], lastSeen: null };
+let db = { id: 0, text: '', unread: false, messages: [], taps: [], lastSeen: null };
 try { db = { ...db, ...JSON.parse(fs.readFileSync(FILE, 'utf8')) }; } catch {}
+if (!Array.isArray(db.messages)) {
+  db.messages = db.id && db.text ? [{ id: db.id, text: db.text, createdAt: new Date().toISOString(), read: !db.unread }] : [];
+}
+if (db.messages.length) {
+  const latest = db.messages[db.messages.length - 1];
+  db.id = latest.id;
+  db.text = latest.text;
+  db.unread = !latest.read;
+}
+
+let pool;
+if (DATABASE_URL) {
+  const { Pool } = require('pg');
+  pool = new Pool({ connectionString: DATABASE_URL, max: 4, idleTimeoutMillis: 30000, connectionTimeoutMillis: 10000 });
+}
+
 const save = () => fs.writeFileSync(FILE, JSON.stringify(db));
+const persistState = async () => {
+  if (!pool) return save();
+  await pool.query(
+    `INSERT INTO desk_buddy_state (id, last_seen, taps) VALUES (1, $1, $2::jsonb)
+     ON CONFLICT (id) DO UPDATE SET last_seen = EXCLUDED.last_seen, taps = EXCLUDED.taps`,
+    [db.lastSeen, JSON.stringify(db.taps)],
+  );
+};
+
+async function initStorage() {
+  if (!pool) {
+    console.log('Using local JSON storage. Set DATABASE_URL to use durable Postgres storage.');
+    return;
+  }
+  await pool.query(`CREATE TABLE IF NOT EXISTS desk_buddy_messages (
+    id BIGINT PRIMARY KEY,
+    text TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL,
+    is_read BOOLEAN NOT NULL DEFAULT FALSE
+  )`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS desk_buddy_state (
+    id SMALLINT PRIMARY KEY CHECK (id = 1),
+    last_seen TIMESTAMPTZ,
+    taps JSONB NOT NULL DEFAULT '[]'::jsonb
+  )`);
+  const count = await pool.query('SELECT COUNT(*)::int AS count FROM desk_buddy_messages');
+  if (count.rows[0].count === 0 && db.messages.length) {
+    for (const message of db.messages) {
+      await pool.query(
+        `INSERT INTO desk_buddy_messages (id, text, created_at, is_read) VALUES ($1, $2, $3, $4) ON CONFLICT (id) DO NOTHING`,
+        [message.id, message.text, message.createdAt || new Date().toISOString(), Boolean(message.read)],
+      );
+    }
+    console.log(`Imported ${db.messages.length} existing message(s) into Postgres.`);
+  }
+  await pool.query(
+    `INSERT INTO desk_buddy_state (id, last_seen, taps) VALUES (1, $1, $2::jsonb) ON CONFLICT (id) DO NOTHING`,
+    [db.lastSeen, JSON.stringify(db.taps)],
+  );
+  const [messages, meta] = await Promise.all([
+    pool.query('SELECT id, text, created_at, is_read FROM desk_buddy_messages ORDER BY id'),
+    pool.query('SELECT last_seen, taps FROM desk_buddy_state WHERE id = 1'),
+  ]);
+  db.messages = messages.rows.map((row) => ({ id: Number(row.id), text: row.text, createdAt: row.created_at.toISOString(), read: row.is_read }));
+  db.lastSeen = meta.rows[0]?.last_seen?.toISOString() || null;
+  db.taps = meta.rows[0]?.taps || [];
+  const latest = db.messages[db.messages.length - 1];
+  db.id = latest?.id || 0;
+  db.text = latest?.text || '';
+  db.unread = Boolean(latest && !latest.read);
+  console.log('Using Postgres storage.');
+}
 
 // Optional phone alert. A failure here never affects the bot.
 const alertPhone = async (text) => {
@@ -43,52 +111,82 @@ const same = (a, b) => {
   const y = Buffer.from(b);
   return x.length === y.length && crypto.timingSafeEqual(x, y);
 };
-
 const send = (res, code, body, type = 'application/json') => {
   res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store' });
   res.end(type === 'application/json' ? JSON.stringify(body) : body);
 };
-
 const readBody = (req) => new Promise((resolve) => {
   let raw = '';
   req.on('data', (c) => { raw += c; if (raw.length > 2000) req.destroy(); });
   req.on('end', () => { try { resolve(JSON.parse(raw || '{}') || {}); } catch { resolve({}); } });
 });
+const insertMessage = async (message) => {
+  if (pool) await pool.query(
+    'INSERT INTO desk_buddy_messages (id, text, created_at, is_read) VALUES ($1, $2, $3, FALSE)',
+    [message.id, message.text, message.createdAt],
+  );
+  else save();
+};
+const markReadThrough = async (id) => {
+  if (pool) await pool.query('UPDATE desk_buddy_messages SET is_read = TRUE WHERE id <= $1', [id]);
+  else save();
+};
 
-http.createServer(async (req, res) => {
-  const route = `${req.method} ${req.url.split('?')[0]}`;
-  if (route === 'GET /') {
-    return send(res, 200, fs.readFileSync(path.join(__dirname, 'index.html')), 'text/html; charset=utf-8');
-  }
-  const isDevice = route.includes('/api/device/');
-  if (!same(req.headers['x-key'], isDevice ? DEVICE_KEY : SENDER_KEY)) {
-    return send(res, 401, { error: 'wrong key' });
-  }
-  const body = req.method === 'POST' ? await readBody(req) : {};
-
-  switch (route) {
-    case 'POST /api/message': {
-      // the small screen font only draws plain English characters
-      const text = String(body.text || '').replace(/[^\x20-\x7e]/g, '').trim();
-      if (!text || text.length > 80) return send(res, 400, { error: '1 to 80 English characters' });
-      Object.assign(db, { id: Math.max(Date.now() % 2000000000, db.id + 1), text, unread: true });
-      save();
-      return send(res, 200, { ok: true });
+const server = http.createServer(async (req, res) => {
+  try {
+    const route = `${req.method} ${req.url.split('?')[0]}`;
+    if (route === 'GET /') {
+      return send(res, 200, fs.readFileSync(path.join(__dirname, 'index.html')), 'text/html; charset=utf-8');
     }
-    case 'GET /api/status':
-      return send(res, 200, { text: db.text, unread: db.unread, taps: db.taps, lastSeen: db.lastSeen });
-    case 'GET /api/device/inbox':
-      db.lastSeen = new Date().toISOString();
-      return send(res, 200, { id: db.id, text: db.text, unread: db.unread });
-    case 'POST /api/device/read':
-      if (body.id === db.id) { db.unread = false; save(); }
-      return send(res, 200, { ok: true });
-    case 'POST /api/device/tap':
-      db.taps = [new Date().toISOString(), ...db.taps].slice(0, 10);
-      save();
-      alertPhone('Desk Buddy: thinking of you');
-      return send(res, 200, { ok: true });
-    default:
-      return send(res, 404, { error: 'not found' });
+    const isDevice = route.includes('/api/device/');
+    if (!same(req.headers['x-key'], isDevice ? DEVICE_KEY : SENDER_KEY)) {
+      return send(res, 401, { error: 'wrong key' });
+    }
+    const body = req.method === 'POST' ? await readBody(req) : {};
+
+    switch (route) {
+      case 'POST /api/message': {
+        const text = String(body.text || '').replace(/[^\x20-\x7e]/g, '').trim();
+        if (!text || text.length > 80) return send(res, 400, { error: '1 to 80 English characters' });
+        const id = Math.max(Date.now() % 2000000000, db.id + 1);
+        const message = { id, text, createdAt: new Date().toISOString(), read: false };
+        await insertMessage(message);
+        db.messages.push(message);
+        Object.assign(db, { id, text, unread: true });
+        return send(res, 200, { ok: true, id });
+      }
+      case 'GET /api/status':
+        return send(res, 200, { text: db.text, unread: db.unread, messages: db.messages, taps: db.taps, lastSeen: db.lastSeen });
+      case 'GET /api/device/inbox':
+        db.lastSeen = new Date().toISOString();
+        await persistState();
+        return send(res, 200, { id: db.id, text: db.text, unread: db.unread });
+      case 'POST /api/device/read':
+      case 'POST /api/simulation/read': {
+        const item = db.messages.find((message) => message.id === Number(body.id));
+        if (item) {
+          await markReadThrough(item.id);
+          for (const message of db.messages) if (message.id <= item.id) message.read = true;
+          db.unread = db.messages[db.messages.length - 1]?.read === false;
+          return send(res, 200, { ok: true });
+        }
+        return send(res, 200, { ok: true });
+      }
+      case 'POST /api/device/tap':
+        db.taps = [new Date().toISOString(), ...db.taps].slice(0, 10);
+        await persistState();
+        alertPhone('Desk Buddy: thinking of you');
+        return send(res, 200, { ok: true });
+      default:
+        return send(res, 404, { error: 'not found' });
+    }
+  } catch (e) {
+    console.error('Request failed:', e.message);
+    return send(res, 500, { error: 'server error' });
   }
-}).listen(PORT, () => console.log(`Running on port ${PORT}`));
+});
+
+initStorage().then(() => server.listen(PORT, '0.0.0.0', () => console.log(`Running on port ${PORT}`)))
+  .catch((e) => { console.error('Storage initialization failed:', e.message); process.exit(1); });
+process.on('SIGTERM', async () => { server.close(); if (pool) await pool.end(); process.exit(0); });
+process.on('SIGINT', async () => { server.close(); if (pool) await pool.end(); process.exit(0); });
