@@ -3,7 +3,15 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
-const { SENDER_KEY, DEVICE_KEY, PORT = 3000 } = process.env;
+// Load server/.env if it exists. Variables already set by the host take priority.
+try {
+  for (const line of fs.readFileSync(path.join(__dirname, '.env'), 'utf8').split(/\r?\n/)) {
+    const m = line.match(/^\s*([A-Z_]+)\s*=\s*(.*?)\s*$/);
+    if (m && !process.env[m[1]]) process.env[m[1]] = m[2].replace(/^(["'])(.*)\1$/, '$2');
+  }
+} catch (e) { if (e.code !== 'ENOENT') throw e; }
+
+const { SENDER_KEY, DEVICE_KEY, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, PORT = 3000 } = process.env;
 if (!SENDER_KEY || !DEVICE_KEY || SENDER_KEY.length < 12 || DEVICE_KEY.length < 12) {
   console.error('Set SENDER_KEY and DEVICE_KEY (12+ characters each).');
   process.exit(1);
@@ -13,6 +21,22 @@ const FILE = process.env.DATA_FILE || path.join(__dirname, 'data.json');
 let db = { id: 0, text: '', unread: false, taps: [], lastSeen: null };
 try { db = { ...db, ...JSON.parse(fs.readFileSync(FILE, 'utf8')) }; } catch {}
 const save = () => fs.writeFileSync(FILE, JSON.stringify(db));
+
+// Optional phone alert. A failure here never affects the bot.
+const alertPhone = async (text) => {
+  if (!TELEGRAM_BOT_TOKEN || !TELEGRAM_CHAT_ID) return;
+  try {
+    const r = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: TELEGRAM_CHAT_ID, text }),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!r.ok) console.error(`Telegram alert failed: ${r.status}`);
+  } catch (e) {
+    console.error(`Telegram alert failed: ${e.name}`);
+  }
+};
 
 const same = (a, b) => {
   const x = Buffer.from(String(a || ''));
@@ -62,6 +86,7 @@ http.createServer(async (req, res) => {
     case 'POST /api/device/tap':
       db.taps = [new Date().toISOString(), ...db.taps].slice(0, 10);
       save();
+      alertPhone('Desk Buddy: thinking of you');
       return send(res, 200, { ok: true });
     default:
       return send(res, 404, { error: 'not found' });

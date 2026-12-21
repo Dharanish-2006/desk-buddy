@@ -40,12 +40,21 @@ Measure your OLED, touch board and ESP32 first. If they differ, edit the numbers
 Test on your laptop (Linux/macOS/Git Bash):
 
     cd server
-    SENDER_KEY=choose-a-long-secret DEVICE_KEY=another-long-secret npm start
+    cp .env.example .env     # then edit .env
+    npm start
+
+The server reads `server/.env` by itself. `.env` is never committed.
 
 Open http://localhost:3000.
 To go online, deploy the `server` folder to Render or Railway with start command `npm start`,
-and set SENDER_KEY and DEVICE_KEY as environment variables.
+and add the same variables in the host's Environment settings (your `.env` file is not uploaded).
 Free hosting may sleep or erase data.json on restart, so a message can be lost or delayed.
+
+### Phone alert for taps (optional)
+1. In Telegram, message **@BotFather**, send `/newbot` and copy the token.
+2. Open your new bot and send it any message.
+3. Open `https://api.telegram.org/bot<TOKEN>/getUpdates` and copy the number in `"chat":{"id":...}`.
+4. Set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`. Keep the token secret.
 
 ## 2. Firmware
 1. Install Arduino IDE, then add the **esp32 by Espressif** boards package, version **2.0.9** (the version this code was compiled with).
