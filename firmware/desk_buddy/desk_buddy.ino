@@ -4,16 +4,18 @@
 #include <WiFiManager.h>
 #include <ArduinoJson.h>
 #include <U8g2lib.h>
+#include <Preferences.h>
 #include <time.h>
 #include "config.h"
 
 const int PIN_SDA = 5, PIN_SCL = 6, PIN_TOUCH = 4;
-const unsigned long LONG_MS = 600, HIDE_HOLD_MS = 5000, GAP_MS = 700;
+const unsigned long LONG_MS = 600, FACE_MENU_HOLD_MS = 5000, HIDE_HOLD_MS = 5000, GAP_MS = 700;
 const unsigned long REVEAL_MS = 15000, REMIND_MS = 20000, TIMER_MS = 25UL * 60 * 1000;
+const unsigned long WEATHER_EVERY_MS = 10UL * 60 * 1000;
 
 U8G2_SSD1306_128X64_NONAME_F_HW_I2C oled(U8G2_R0, U8X8_PIN_NONE, PIN_SCL, PIN_SDA);
 
-enum Screen { EYES, CLOCK, TIMER, SECRET };
+enum Screen { EYES, CLOCK, WEATHER, TIMER, SECRET };
 enum Mood { NORMAL, HAPPY, ANGRY, SAD };
 Screen screen = EYES;
 Mood mood = NORMAL;
@@ -29,9 +31,49 @@ volatile long readId = 0;
 String pattern = "";
 bool wasDown = false, ignoreRelease = false;
 unsigned long downAt = 0, upAt = 0, secretAt = 0, remindAt = 0, lastWater = 0, focusStart = 0;
-unsigned long lastTouchAt = 0, moodAt = 0, retryAt = 0;
+unsigned long lastTouchAt = 0, moodAt = 0, retryAt = 0, screenAt = 0, startupUntil = 0;
 bool reminding = false, timerOn = false;
 const char* remindText = "";
+Preferences preferences;
+struct WeatherCity { const char* name; float latitude; float longitude; };
+const WeatherCity WEATHER_CITIES[] = {
+  {"Chennai", 13.0827f, 80.2707f}, {"Bengaluru", 12.9716f, 77.5946f},
+  {"Mumbai", 19.0760f, 72.8777f}, {"Delhi", 28.6139f, 77.2090f},
+  {"Hyderabad", 17.3850f, 78.4867f}, {"Kolkata", 22.5726f, 88.3639f},
+  {"Pune", 18.5204f, 73.8567f}, {"Coimbatore", 11.0168f, 76.9558f},
+  {"Madurai", 9.9252f, 78.1198f}
+};
+const size_t WEATHER_CITY_COUNT = sizeof(WEATHER_CITIES) / sizeof(WEATHER_CITIES[0]);
+String weatherCity = "Chennai";
+String setupPassword;
+float temperature = 0, humidity = 0, windSpeed = 0;
+int weatherCode = -1;
+String weatherText = "Waiting for Wi-Fi";
+bool weatherReady = false;
+unsigned long weatherUpdatedAt = 0, nextBlinkAt = 0, blinkUntil = 0, nextGazeAt = 0;
+int gazeX = 0, gazeY = 0;
+
+String weatherCodeToText(int code) {
+  if (code == 0) return "Clear";
+  if (code <= 3) return code == 3 ? "Overcast" : "Cloudy";
+  if (code <= 48) return "Fog";
+  if (code <= 57) return "Drizzle";
+  if (code <= 67) return "Rain";
+  if (code <= 77) return "Snow";
+  if (code <= 82) return "Showers";
+  if (code >= 95) return "Storm";
+  return "Unknown";
+}
+
+int weatherCityIndex(String name) {
+  name.toLowerCase();
+  for (size_t i = 0; i < WEATHER_CITY_COUNT; ++i) {
+    String candidate = WEATHER_CITIES[i].name;
+    candidate.toLowerCase();
+    if (candidate == name) return (int)i;
+  }
+  return 0;
+}
 
 // ---------- network (separate task, so touch never freezes) ----------
 bool request(const char* path, const String* body, String& out) {
@@ -52,8 +94,39 @@ bool request(const char* path, const String* body, String& out) {
   return code == 200;
 }
 
+void fetchWeather() {
+  if (WiFi.status() != WL_CONNECTED) return;
+  const WeatherCity& city = WEATHER_CITIES[weatherCityIndex(weatherCity)];
+  WiFiClientSecure tls;
+  tls.setInsecure();
+  HTTPClient http;
+  String url = "https://api.open-meteo.com/v1/forecast?latitude=" + String(city.latitude, 4) +
+    "&longitude=" + String(city.longitude, 4) +
+    "&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m";
+  if (!http.begin(tls, url)) return;
+  http.setTimeout(7000);
+  int code = http.GET();
+  if (code == HTTP_CODE_OK) {
+    JsonDocument doc;
+    if (!deserializeJson(doc, http.getString())) {
+      JsonObject current = doc["current"];
+      xSemaphoreTake(lock, portMAX_DELAY);
+      temperature = current["temperature_2m"] | 0.0f;
+      humidity = current["relative_humidity_2m"] | 0.0f;
+      windSpeed = current["wind_speed_10m"] | 0.0f;
+      weatherCode = current["weather_code"] | -1;
+      weatherText = weatherCodeToText(weatherCode);
+      weatherReady = weatherCode >= 0;
+      weatherUpdatedAt = millis();
+      xSemaphoreGive(lock);
+    }
+  }
+  http.end();
+}
+
 void networkTask(void*) {
   unsigned long lastPoll = 0;
+  unsigned long lastWeather = 0;
   for (;;) {
     String res;
     if (sendTap) {
@@ -79,6 +152,10 @@ void networkTask(void*) {
         xSemaphoreGive(lock);
       }
     }
+    if (WiFi.status() == WL_CONNECTED && (lastWeather == 0 || millis() - lastWeather >= WEATHER_EVERY_MS)) {
+      lastWeather = millis();
+      fetchWeather();
+    }
     vTaskDelay(pdMS_TO_TICKS(200));
   }
 }
@@ -88,13 +165,14 @@ void setMood(Mood next) {
   if (mood != next) { mood = next; moodAt = millis(); }
 }
 
-void hide() { screen = EYES; pattern = ""; }
+void hide() { screen = EYES; screenAt = millis(); pattern = ""; }
 
 void handlePattern(const String& p) {
   if (reminding) { reminding = false; return; }
   if (p == SECRET_PATTERN) {
     screen = SECRET;
     secretAt = millis();
+    screenAt = secretAt;
     xSemaphoreTake(lock, portMAX_DELAY);
     if (unread) { unread = false; readId = messageId; }
     xSemaphoreGive(lock);
@@ -105,15 +183,15 @@ void handlePattern(const String& p) {
     setMood(ANGRY);
   } else if (p == "S") {
     if (screen == EYES) setMood(HAPPY);
-    else if (screen == CLOCK) screen = TIMER;
+    else if (screen == CLOCK) screen = WEATHER;
     else if (screen == TIMER) screen = CLOCK;
+  } else if (p == "SSS" && screen == CLOCK) {
+    screen = TIMER;                      // extra Desk Buddy focus timer shortcut
   } else if (p == "L" && screen == TIMER) {
     timerOn = !timerOn;
     focusStart = millis();
-  } else if (p == "L" && screen == EYES) {
-    screen = CLOCK;
-    setMood(NORMAL);
   }
+  if (screen != EYES) screenAt = millis();
 }
 
 void readTouch() {
@@ -123,6 +201,13 @@ void readTouch() {
     downAt = now;
     lastTouchAt = now;
     if (screen == SECRET) { hide(); ignoreRelease = true; }   // any touch hides
+  }
+  if (down && !ignoreRelease && screen != SECRET && now - downAt >= FACE_MENU_HOLD_MS) {
+    screen = (screen == EYES) ? CLOCK : EYES;
+    screenAt = now;
+    if (screen == EYES) setMood(NORMAL);
+    pattern = "";
+    ignoreRelease = true;
   }
   if (down && !ignoreRelease && now - downAt >= HIDE_HOLD_MS) {
     hide();
@@ -154,25 +239,69 @@ void heart(int x, int y, int r) {
 }
 
 void drawEyes() {
+  unsigned long now = millis();
+  if (!nextBlinkAt) nextBlinkAt = now + 1800;
+  if (now >= nextBlinkAt) {
+    blinkUntil = now + 125;
+    nextBlinkAt = now + 2600 + (esp_random() % 2600);
+  }
+  if (now >= nextGazeAt) {
+    gazeX = (int)(esp_random() % 9) - 4;
+    gazeY = (int)(esp_random() % 5) - 2;
+    nextGazeAt = now + 1500 + (esp_random() % 2400);
+  }
   oled.setFont(u8g2_font_6x10_tr);
-  if (mood == HAPPY) {
-    oled.drawLine(27, 30, 43, 22); oled.drawLine(43, 22, 59, 30);
-    oled.drawLine(69, 30, 85, 22); oled.drawLine(85, 22, 101, 30);
+  if (now < blinkUntil) {
+    oled.drawLine(20, 31, 57, 31); oled.drawLine(71, 31, 108, 31);
+  } else if (mood == HAPPY) {
+    oled.drawLine(22, 32, 38, 22); oled.drawLine(38, 22, 56, 32);
+    oled.drawLine(72, 32, 90, 22); oled.drawLine(90, 22, 106, 32);
   } else {
-    int y = mood == SAD ? 25 : 16;
-    oled.drawRBox(18, y, 40, 28, 8); oled.drawRBox(70, y, 40, 28, 8);
-    int pupilY = mood == SAD ? 38 : 30;
-    oled.setDrawColor(0); oled.drawDisc(38, pupilY, 6); oled.drawDisc(90, pupilY, 6); oled.setDrawColor(1);
+    int lid = mood == SAD ? 12 : mood == ANGRY ? 18 : 29;
+    int y = mood == SAD ? 22 : 14;
+    int pupilY = mood == SAD ? 37 : mood == ANGRY ? 29 : 30;
+    int pupilX = mood == ANGRY ? 0 : gazeX;
+    oled.drawRBox(17, y, 42, lid, 9); oled.drawRBox(69, y, 42, lid, 9);
+    oled.setDrawColor(0);
+    oled.drawDisc(38 + pupilX, pupilY + gazeY, 6); oled.drawDisc(90 + pupilX, pupilY + gazeY, 6);
+    oled.setDrawColor(1);
     if (mood == ANGRY) {
-      oled.drawLine(18, 15, 55, 23); oled.drawLine(109, 15, 72, 23);
+      oled.drawLine(17, 12, 57, 23); oled.drawLine(111, 12, 71, 23);
     } else if (mood == SAD) {
-      oled.drawLine(18, 17, 55, 27); oled.drawLine(109, 17, 72, 27);
+      oled.drawLine(17, 18, 57, 27); oled.drawLine(111, 18, 71, 27);
     }
   }
   oled.setFont(u8g2_font_5x8_tr);
   const char* face = mood == HAPPY ? "Happy" : mood == ANGRY ? "Angry" : mood == SAD ? "Sad" : "Normal";
   String status = String(face) + "  " + (WiFi.status() == WL_CONNECTED ? "Online" : "Offline");
   centre(status.c_str(), 62);
+}
+
+void drawWeather() {
+  oled.setFont(u8g2_font_6x10_tr);
+  centre("WEATHER", 11);
+  if (WiFi.status() != WL_CONNECTED) {
+    oled.setFont(u8g2_font_7x14B_tr);
+    centre("OFFLINE", 34);
+    oled.setFont(u8g2_font_5x8_tr);
+    centre("No internet connection", 53);
+    return;
+  }
+  if (!weatherReady) {
+    centre("Loading forecast...", 34);
+    return;
+  }
+  char temp[16], humid[24], wind[24];
+  snprintf(temp, sizeof(temp), "%.1f C", temperature);
+  snprintf(humid, sizeof(humid), "Humidity %.0f%%", humidity);
+  snprintf(wind, sizeof(wind), "Wind %.0f km/h", windSpeed);
+  oled.setFont(u8g2_font_7x14B_tr);
+  centre(temp, 30);
+  oled.setFont(u8g2_font_6x10_tr);
+  centre(weatherText.c_str(), 44);
+  oled.setFont(u8g2_font_5x8_tr);
+  centre(humid, 54);
+  centre(wind, 63);
 }
 
 void wrapped(const String& text) {       // ASCII text, 21 characters a line
@@ -224,6 +353,11 @@ void draw() {
   tm t = {};
   bool synced = getLocalTime(&t, 0);
   unsigned long now = millis();
+  if ((screen == CLOCK || screen == WEATHER) && now - screenAt >= 10000) {
+    screen = EYES;
+    screenAt = now;
+    setMood(NORMAL);
+  }
 
   if (now - lastWater >= WATER_EVERY_MIN * 60000UL) {
     lastWater = now;
@@ -245,7 +379,12 @@ void draw() {
   }
 
   oled.clearBuffer();
-  if (screen == SECRET) drawSecret(t, synced);
+  if (screen == EYES && startupUntil && now < startupUntil) {
+    oled.setFont(u8g2_font_7x14B_tr);
+    centre("DESK BUDDY", 35);
+    oled.setFont(u8g2_font_5x8_tr);
+    centre("your little companion", 53);
+  } else if (screen == SECRET) drawSecret(t, synced);
   else if (reminding) {
     oled.setFont(u8g2_font_7x14B_tr);
     centre(remindText, 36);
@@ -258,27 +397,90 @@ void draw() {
     centre(s, 44);
     oled.setFont(u8g2_font_6x10_tr);
     centre(timerOn ? "focus" : "hold to start", 60);
-  } else drawClock(t, synced);
+  } else if (screen == WEATHER) drawWeather();
+  else drawClock(t, synced);
   oled.sendBuffer();
 }
 
 void setup() {
   pinMode(PIN_TOUCH, INPUT);
+  preferences.begin("desk-buddy", false);
+  weatherCity = preferences.getString("city", "Chennai");
+  setupPassword = preferences.getString("setupPass", "");
+  if (setupPassword.length() != 12) {
+    const char alphabet[] = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    setupPassword = "";
+    for (int i = 0; i < 12; ++i) setupPassword += alphabet[esp_random() % (sizeof(alphabet) - 1)];
+    preferences.putString("setupPass", setupPassword);
+  }
   oled.begin();
   oled.setFont(u8g2_font_6x10_tr);
   oled.clearBuffer();
-  centre("Wi-Fi setup:", 28);
-  centre("join DeskBuddy", 44);
+  centre("SEARCHING...", 28);
+  centre("saved Wi-Fi", 45);
   oled.sendBuffer();
 
   WiFiManager wm;
   wm.setConfigPortalTimeout(180);
-  wm.autoConnect("DeskBuddy");           // clock still works if this times out
+  wm.setConnectTimeout(20);
+  WiFiManagerParameter cityParam("city", "Weather city", weatherCity.c_str(), 24);
+  wm.addParameter(&cityParam);
+  const char* locationUi = R"html(
+<script>
+document.addEventListener('DOMContentLoaded',function(){
+  var input=document.querySelector('input[name="city"]');
+  if(!input)return;
+  var cities=[
+    {name:'Chennai',lat:13.0827,lon:80.2707},{name:'Bengaluru',lat:12.9716,lon:77.5946},
+    {name:'Mumbai',lat:19.0760,lon:72.8777},{name:'Delhi',lat:28.6139,lon:77.2090},
+    {name:'Hyderabad',lat:17.3850,lon:78.4867},{name:'Kolkata',lat:22.5726,lon:88.3639},
+    {name:'Pune',lat:18.5204,lon:73.8567},{name:'Coimbatore',lat:11.0168,lon:76.9558},
+    {name:'Madurai',lat:9.9252,lon:78.1198}
+  ];
+  var select=document.createElement('select');select.name='city';
+  cities.forEach(function(c){var option=document.createElement('option');option.value=c.name;option.textContent=c.name;select.appendChild(option);});
+  select.value=input.value;input.removeAttribute('name');input.hidden=true;input.after(select);
+  var button=document.createElement('button');
+  button.type='button';button.textContent='Detect my location';
+  button.style='display:block;width:100%;padding:12px;margin:8px 0;background:#526ee8;color:white;border:0;border-radius:8px;font-size:16px';
+  var status=document.createElement('p');status.textContent='Choose your nearest city or detect it from this phone.';
+  status.style='font-size:13px';
+  select.parentNode.insertBefore(button,select);
+  button.after(status);
+  button.onclick=function(){
+    if(!navigator.geolocation){status.textContent='Location is unavailable. Enter coordinates manually.';return;}
+    status.textContent='Requesting location permission...';
+    navigator.geolocation.getCurrentPosition(function(p){
+      function distance(c){var rad=Math.PI/180,a=p.coords.latitude,b=p.coords.longitude;var dlat=(c.lat-a)*rad,dlon=(c.lon-b)*rad;var h=Math.sin(dlat/2)**2+Math.cos(a*rad)*Math.cos(c.lat*rad)*Math.sin(dlon/2)**2;return 6371*2*Math.atan2(Math.sqrt(h),Math.sqrt(1-h));}
+      cities.sort(function(a,b){return distance(a)-distance(b);});select.value=cities[0].name;
+      status.textContent='Nearest supported city selected: '+cities[0].name+'. Your exact location stays on this phone.';
+    },function(){status.textContent='Could not detect location. Enter coordinates manually.';},{timeout:12000,maximumAge:300000});
+  };
+});
+</script>
+)html";
+  wm.setCustomHeadElement(locationUi);
+  wm.setAPCallback([](WiFiManager*) {
+    oled.clearBuffer();
+    oled.setFont(u8g2_font_6x10_tr);
+    centre("WI-FI SETUP", 12);
+    centre("DeskBuddy-Setup", 30);
+    oled.setFont(u8g2_font_5x8_tr);
+    centre(setupPassword.c_str(), 45);
+    centre("Open 192.168.4.1", 60);
+    oled.sendBuffer();
+  });
+  wm.autoConnect("DeskBuddy-Setup", setupPassword.c_str());
+  if (cityParam.getValue()[0]) {
+    weatherCity = WEATHER_CITIES[weatherCityIndex(cityParam.getValue())].name;
+    preferences.putString("city", weatherCity);
+  }
 
   configTime(19800, 0, "pool.ntp.org", "time.google.com");   // IST
   lock = xSemaphoreCreateMutex();
   xTaskCreate(networkTask, "net", 8192, nullptr, 1, nullptr);
   lastTouchAt = millis();
+  startupUntil = millis() + 3000;
 }
 
 void loop() {
