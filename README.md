@@ -65,13 +65,13 @@ The bot must already have been started in Telegram. A failed Telegram request do
 
 ## 4. Wi‑Fi setup
 
-If Desk Buddy does not connect to its saved Wi‑Fi, it opens the **DeskBuddy-Setup** hotspot:
+If Desk Buddy does not connect to its saved Wi‑Fi, it opens the **DeskBuddy-Setup** hotspot. Its unique 12-character password is shown on the OLED:
 
-- Password: `12345678`
+- Password: read the code from the device OLED
 - Setup page: `192.168.4.1`
 - Use a 2.4 GHz network.
 
-Enter the home Wi‑Fi, then detect the phone location or enter latitude and longitude manually. Desk Buddy stores Wi‑Fi and location on the ESP32. It syncs its clock with NTP and fetches local temperature, humidity, wind and conditions from Open‑Meteo without a weather API key. Weather refreshes every 10 minutes.
+Enter the home Wi‑Fi and choose a supported weather city. The setup page can use the phone location locally to pick the nearest city; the phone's exact coordinates are not sent to the device or weather service. Desk Buddy stores the city and Wi‑Fi on the ESP32. It syncs time with NTP and fetches temperature, humidity, wind and conditions for the selected city's public centre from Open‑Meteo. Weather refreshes every 10 minutes.
 
 ## 5. Touch controls
 
