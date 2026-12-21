@@ -10,10 +10,20 @@ A desk clock with water reminders and a 25-minute timer. It also has a hidden no
 | TTP223 touch sensor | 3 pins |
 | USB-C cable (data) and 5V charger | powers the bot |
 | Thin wires, soldering iron, hot glue | |
-| 3D printed case | https://makerworld.com/zh/models/3093374 |
+| 3D printed case | files in `case/` |
 
 USB power is used on purpose. A battery needs a suitable regulator and charger board, so add it only as a later upgrade.
-The case model belongs to its creator. Check its licence on MakerWorld, and check the fit of the OLED and touch sensor before printing.
+## Case
+Original design, in `case/`: `shell.stl` and `back.stl`, about 41 x 41 x 36 mm.
+It is sized from typical part dimensions and has **not been test printed**.
+Measure your OLED, touch board and ESP32 first. If they differ, edit the numbers at the top of
+`desk_buddy_case.scad` in OpenSCAD and export again.
+
+- Print PLA, 0.2 mm layers, both parts flat as exported, no supports expected (check the slicer preview).
+- OLED: glass into the front pocket, fix the board edges with hot glue.
+- Touch sensor: flat under the roof, pad side touching the plastic. Test before gluing.
+- ESP32: between the floor rails, USB port facing the back. A dab of glue stops it moving when you plug in.
+- Solder thin wires; plug-in jumper wires may not fit.
 
 ## Wiring
 | Part pin | ESP32-C3 |
