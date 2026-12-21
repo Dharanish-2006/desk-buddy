@@ -18,6 +18,13 @@ if (!SENDER_KEY || !DEVICE_KEY || SENDER_KEY.length < 12 || DEVICE_KEY.length < 
 }
 
 const FILE = process.env.DATA_FILE || path.join(__dirname, 'data.json');
+const PUBLIC_FILES = {
+  '/case/shell.stl': [path.join(__dirname, '..', 'case', 'shell.stl'), 'model/stl'],
+  '/case/back.stl': [path.join(__dirname, '..', 'case', 'back.stl'), 'model/stl'],
+  '/case/preview.png': [path.join(__dirname, '..', 'case', 'preview.png'), 'image/png'],
+  '/case/desk_buddy_case.scad': [path.join(__dirname, '..', 'case', 'desk_buddy_case.scad'), 'text/plain; charset=utf-8'],
+  '/firmware/desk_buddy/desk_buddy.ino': [path.join(__dirname, '..', 'firmware', 'desk_buddy', 'desk_buddy.ino'), 'text/plain; charset=utf-8'],
+};
 let db = { id: 0, text: '', unread: false, messages: [], taps: [], lastSeen: null };
 try { db = { ...db, ...JSON.parse(fs.readFileSync(FILE, 'utf8')) }; } catch {}
 if (!Array.isArray(db.messages)) {
@@ -137,6 +144,10 @@ const server = http.createServer(async (req, res) => {
     const route = `${req.method} ${req.url.split('?')[0]}`;
     if (route === 'GET /') {
       return send(res, 200, fs.readFileSync(path.join(__dirname, 'index.html')), 'text/html; charset=utf-8');
+    }
+    if (req.method === 'GET' && PUBLIC_FILES[req.url.split('?')[0]]) {
+      const [filePath, mime] = PUBLIC_FILES[req.url.split('?')[0]];
+      return send(res, 200, fs.readFileSync(filePath), mime);
     }
     const isDevice = route.includes('/api/device/');
     if (!same(req.headers['x-key'], isDevice ? DEVICE_KEY : SENDER_KEY)) {
