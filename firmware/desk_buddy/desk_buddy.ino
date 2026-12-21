@@ -8,13 +8,15 @@
 #include "config.h"
 
 const int PIN_SDA = 5, PIN_SCL = 6, PIN_TOUCH = 4;
-const unsigned long LONG_MS = 600, HIDE_HOLD_MS = 2000, GAP_MS = 700;
+const unsigned long LONG_MS = 600, HIDE_HOLD_MS = 5000, GAP_MS = 700;
 const unsigned long REVEAL_MS = 15000, REMIND_MS = 20000, TIMER_MS = 25UL * 60 * 1000;
 
 U8G2_SSD1306_128X64_NONAME_F_HW_I2C oled(U8G2_R0, U8X8_PIN_NONE, PIN_SCL, PIN_SDA);
 
-enum Screen { CLOCK, TIMER, SECRET };
-Screen screen = CLOCK;
+enum Screen { EYES, CLOCK, TIMER, SECRET };
+enum Mood { NORMAL, HAPPY, ANGRY, SAD };
+Screen screen = EYES;
+Mood mood = NORMAL;
 
 // Shared with the network task, guarded by lock
 SemaphoreHandle_t lock;
@@ -27,6 +29,7 @@ volatile long readId = 0;
 String pattern = "";
 bool wasDown = false, ignoreRelease = false;
 unsigned long downAt = 0, upAt = 0, secretAt = 0, remindAt = 0, lastWater = 0, focusStart = 0;
+unsigned long lastTouchAt = 0, moodAt = 0, retryAt = 0;
 bool reminding = false, timerOn = false;
 const char* remindText = "";
 
@@ -81,7 +84,11 @@ void networkTask(void*) {
 }
 
 // ---------- touch ----------
-void hide() { screen = CLOCK; pattern = ""; }
+void setMood(Mood next) {
+  if (mood != next) { mood = next; moodAt = millis(); }
+}
+
+void hide() { screen = EYES; pattern = ""; }
 
 void handlePattern(const String& p) {
   if (reminding) { reminding = false; return; }
@@ -93,11 +100,19 @@ void handlePattern(const String& p) {
     xSemaphoreGive(lock);
   } else if (p == "SS") {
     sendTap = true;                      // silent "thinking of you"
+    if (screen == EYES) setMood(HAPPY);
+  } else if (p == "SSS" && screen == EYES) {
+    setMood(ANGRY);
   } else if (p == "S") {
-    screen = (screen == CLOCK) ? TIMER : CLOCK;
+    if (screen == EYES) setMood(HAPPY);
+    else if (screen == CLOCK) screen = TIMER;
+    else if (screen == TIMER) screen = CLOCK;
   } else if (p == "L" && screen == TIMER) {
     timerOn = !timerOn;
     focusStart = millis();
+  } else if (p == "L" && screen == EYES) {
+    screen = CLOCK;
+    setMood(NORMAL);
   }
 }
 
@@ -106,6 +121,7 @@ void readTouch() {
   unsigned long now = millis();
   if (down && !wasDown) {
     downAt = now;
+    lastTouchAt = now;
     if (screen == SECRET) { hide(); ignoreRelease = true; }   // any touch hides
   }
   if (down && !ignoreRelease && now - downAt >= HIDE_HOLD_MS) {
@@ -135,6 +151,28 @@ void heart(int x, int y, int r) {
   oled.drawDisc(x - r, y, r);
   oled.drawDisc(x + r, y, r);
   oled.drawTriangle(x - 2 * r, y + 1, x + 2 * r + 1, y + 1, x, y + 2 * r + 2);
+}
+
+void drawEyes() {
+  oled.setFont(u8g2_font_6x10_tr);
+  if (mood == HAPPY) {
+    oled.drawLine(27, 30, 43, 22); oled.drawLine(43, 22, 59, 30);
+    oled.drawLine(69, 30, 85, 22); oled.drawLine(85, 22, 101, 30);
+  } else {
+    int y = mood == SAD ? 25 : 16;
+    oled.drawRBox(18, y, 40, 28, 8); oled.drawRBox(70, y, 40, 28, 8);
+    int pupilY = mood == SAD ? 38 : 30;
+    oled.setDrawColor(0); oled.drawDisc(38, pupilY, 6); oled.drawDisc(90, pupilY, 6); oled.setDrawColor(1);
+    if (mood == ANGRY) {
+      oled.drawLine(18, 15, 55, 23); oled.drawLine(109, 15, 72, 23);
+    } else if (mood == SAD) {
+      oled.drawLine(18, 17, 55, 27); oled.drawLine(109, 17, 72, 27);
+    }
+  }
+  oled.setFont(u8g2_font_5x8_tr);
+  const char* face = mood == HAPPY ? "Happy" : mood == ANGRY ? "Angry" : mood == SAD ? "Sad" : "Normal";
+  String status = String(face) + "  " + (WiFi.status() == WL_CONNECTED ? "Online" : "Offline");
+  centre(status.c_str(), 62);
 }
 
 void wrapped(const String& text) {       // ASCII text, 21 characters a line
@@ -200,13 +238,19 @@ void draw() {
   }
   if (reminding && now - remindAt > REMIND_MS) reminding = false;
   if (screen == SECRET && now - secretAt > REVEAL_MS) hide();
+  if (screen == EYES) {
+    if ((mood == HAPPY || mood == ANGRY) && now - moodAt >= 5000) setMood(NORMAL);
+    else if (mood == SAD && now - moodAt >= 20000) setMood(NORMAL);
+    else if (mood == NORMAL && now - lastTouchAt >= 60000) setMood(SAD);
+  }
 
   oled.clearBuffer();
   if (screen == SECRET) drawSecret(t, synced);
   else if (reminding) {
     oled.setFont(u8g2_font_7x14B_tr);
     centre(remindText, 36);
-  } else if (screen == TIMER) {
+  } else if (screen == EYES) drawEyes();
+  else if (screen == TIMER) {
     unsigned long left = timerOn ? (TIMER_MS - (now - focusStart)) / 1000 : TIMER_MS / 1000;
     char s[8];
     snprintf(s, sizeof s, "%02lu:%02lu", left / 60, left % 60);
@@ -234,11 +278,16 @@ void setup() {
   configTime(19800, 0, "pool.ntp.org", "time.google.com");   // IST
   lock = xSemaphoreCreateMutex();
   xTaskCreate(networkTask, "net", 8192, nullptr, 1, nullptr);
+  lastTouchAt = millis();
 }
 
 void loop() {
   static unsigned long lastDraw = 0;
   readTouch();
+  if (WiFi.status() != WL_CONNECTED && millis() - retryAt > 60000) {
+    retryAt = millis();
+    WiFi.reconnect();
+  }
   if (millis() - lastDraw > 100) { lastDraw = millis(); draw(); }
   delay(5);
 }
