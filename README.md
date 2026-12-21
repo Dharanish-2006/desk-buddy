@@ -77,11 +77,17 @@ It needs 2.4 GHz. The password is stored on the bot.
 ## 4. Controls
 | Touch | Action |
 |---|---|
-| 1 tap | clock / timer |
-| hold 1 sec on timer screen | start / stop |
-| 2 taps | silently send "thinking of you" |
-| tap, tap, hold 1 sec | show the hidden note |
+| 1 tap on eyes | Happy mood for 5 seconds |
+| 2 quick taps | send a quiet Telegram "thinking of you" alert |
+| 3 quick taps | Angry mood for 5 seconds |
+| no touch for 60 seconds | Sad/tired eyes for 20 seconds, then Normal |
+| hold on eyes for about 1 second | open the clock |
+| tap on clock / timer | switch between clock and timer |
+| hold on timer for about 1 second | start / stop the 25-minute timer |
+| tap, tap, hold about 1 second | show the hidden note |
 | any touch while a note shows | hide at once |
+
+Mood returns to Normal after its display time. The eyes screen shows the current mood and Online/Offline Wi-Fi state.
 
 The note also hides by itself after 15 seconds (the first 3 are a heart).
 The only sign of a new note is one tiny dot in the bottom-right corner.
