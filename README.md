@@ -1,0 +1,74 @@
+# Desk Buddy
+
+A desk clock with water reminders and a 25-minute timer. It also has a hidden note mode.
+
+## Parts
+| Part | Notes |
+|---|---|
+| ESP32-C3 SuperMini / Mini | check your board's pin labels |
+| 0.96" SSD1306 OLED, I2C, 128x64 | 4 pins |
+| TTP223 touch sensor | 3 pins |
+| USB-C cable (data) and 5V charger | powers the bot |
+| Thin wires, soldering iron, hot glue | |
+| 3D printed case | https://makerworld.com/zh/models/3093374 |
+
+USB power is used on purpose. A battery needs a suitable regulator and charger board, so add it only as a later upgrade.
+The case model belongs to its creator. Check its licence on MakerWorld, and check the fit of the OLED and touch sensor before printing.
+
+## Wiring
+| Part pin | ESP32-C3 |
+|---|---|
+| OLED VCC | 3V3 |
+| OLED GND | GND |
+| OLED SDA | GPIO 5 |
+| OLED SCL | GPIO 6 |
+| Touch VCC | 3V3 |
+| Touch GND | GND |
+| Touch I/O | GPIO 4 |
+
+## 1. Server
+Test on your laptop (Linux/macOS/Git Bash):
+
+    cd server
+    SENDER_KEY=choose-a-long-secret DEVICE_KEY=another-long-secret npm start
+
+Open http://localhost:3000.
+To go online, deploy the `server` folder to Render or Railway with start command `npm start`,
+and set SENDER_KEY and DEVICE_KEY as environment variables.
+Free hosting may sleep or erase data.json on restart, so a message can be lost or delayed.
+
+## 2. Firmware
+1. Install Arduino IDE, then add the **esp32 by Espressif** boards package, version **2.0.9** (the version this code was compiled with).
+2. Library Manager: install **U8g2**, **WiFiManager** (tzapu), **ArduinoJson** (version 7).
+3. Copy `firmware/desk_buddy/config.example.h` to `config.h` and fill it in.
+4. Board: **ESP32C3 Dev Module**. Set **USB CDC On Boot: Enabled**. Upload.
+5. If upload fails, hold BOOT while plugging in, then upload again.
+
+## 3. Wi-Fi at her home
+On first start, join the `DeskBuddy` network from a phone and pick the home Wi-Fi.
+It needs 2.4 GHz. The password is stored on the bot.
+
+## 4. Controls
+| Touch | Action |
+|---|---|
+| 1 tap | clock / timer |
+| hold 1 sec on timer screen | start / stop |
+| 2 taps | silently send "thinking of you" |
+| tap, tap, hold 1 sec | show the hidden note |
+| any touch while a note shows | hide at once |
+
+The note also hides by itself after 15 seconds (the first 3 are a heart).
+The only sign of a new note is one tiny dot in the bottom-right corner.
+
+## How hidden is it?
+- Nothing about love shows until the secret pattern is entered. Change the pattern in config.h.
+- Anyone who learns the pattern, or has your sender key, can see or send notes.
+- The connection is encrypted but the bot does not verify the server's certificate.
+- Keep the GitHub repo private. Keep photos and names off the case.
+
+## Test before gifting
+- [ ] Clock shows the right time
+- [ ] Single tap, double tap and the secret pattern all behave
+- [ ] A note sent from your phone arrives within 30 seconds
+- [ ] Touching the sensor hides it instantly
+- [ ] Runs for two full days without freezing

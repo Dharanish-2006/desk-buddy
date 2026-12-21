@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Notes</title>
+<style>
+  body{font-family:system-ui,sans-serif;max-width:420px;margin:0 auto;padding:16px}
+  input,textarea,button{width:100%;box-sizing:border-box;font-size:16px;padding:10px;margin:6px 0}
+</style>
+<h2>Notes</h2>
+<input id="key" type="password" placeholder="Key">
+<textarea id="text" maxlength="80" rows="3" placeholder="Message (80 characters)"></textarea>
+<button id="send">Send</button>
+<button id="check">Check status</button>
+<p id="out"></p>
+<script>
+const $ = (id) => document.getElementById(id);
+const api = async (url, opts = {}) => {
+  const r = await fetch(url, { ...opts, headers: { 'x-key': $('key').value } });
+  const data = await r.json();
+  if (!r.ok) throw new Error(data.error);
+  return data;
+};
+const time = (t) => t ? new Date(t).toLocaleString() : 'never';
+const run = (fn) => async () => {
+  try { await fn(); } catch (e) { $('out').textContent = e.message; }
+};
+$('send').onclick = run(async () => {
+  await api('/api/message', { method: 'POST', body: JSON.stringify({ text: $('text').value }) });
+  $('text').value = '';
+  $('out').textContent = 'Sent';
+});
+$('check').onclick = run(async () => {
+  const s = await api('/api/status');
+  $('out').textContent =
+    `${s.text ? (s.unread ? 'Not opened yet' : 'Opened') : 'No message'}. ` +
+    `Bot online: ${time(s.lastSeen)}. Last tap: ${time(s.taps[0])}.`;
+});
+</script>
+</html>
