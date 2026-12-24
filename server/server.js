@@ -211,6 +211,7 @@ const server = http.createServer(async (req, res) => {
         return send(res, 200, { ok: true });
       }
       case 'POST /api/device/tap':
+      case 'POST /api/simulation/tap':
         const kind = Object.hasOwn(REPLIES, body.kind) ? body.kind : 'love';
         db.taps = [{ at: new Date().toISOString(), kind }, ...db.taps].slice(0, 10);
         await persistState();
