@@ -19,6 +19,12 @@ if (!SENDER_KEY || !DEVICE_KEY || SENDER_KEY.length < 12 || DEVICE_KEY.length < 
 
 const FILE = process.env.DATA_FILE || path.join(__dirname, 'data.json');
 const PUBLIC_FILES = {
+  // Phone version: a plain clock that hides the notes.
+  '/pocket': [path.join(__dirname, 'pocket.html'), 'text/html; charset=utf-8'],
+  '/pocket.webmanifest': [path.join(__dirname, 'pocket.webmanifest'), 'application/manifest+json'],
+  '/pocket-sw.js': [path.join(__dirname, 'pocket-sw.js'), 'text/javascript; charset=utf-8'],
+  '/pocket-192.png': [path.join(__dirname, 'pocket-192.png'), 'image/png'],
+  '/pocket-512.png': [path.join(__dirname, 'pocket-512.png'), 'image/png'],
   '/case/shell.stl': [path.join(__dirname, '..', 'case', 'shell.stl'), 'model/stl'],
   '/case/back.stl': [path.join(__dirname, '..', 'case', 'back.stl'), 'model/stl'],
   '/case/preview.png': [path.join(__dirname, '..', 'case', 'preview.png'), 'image/png'],

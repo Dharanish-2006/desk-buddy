@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Clock</title>
+<link rel="manifest" href="/pocket.webmanifest">
+<link rel="apple-touch-icon" href="/pocket-192.png">
+<link rel="icon" href="/pocket-192.png">
+<style>
+*{box-sizing:border-box;margin:0}
+body{height:100dvh;background:#000;color:#eee;font-family:system-ui,sans-serif;overflow:hidden;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#face{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px;text-align:center;touch-action:none}
+#time{font-size:22vw;font-weight:200;font-variant-numeric:tabular-nums}
+#date{color:#888;font-size:16px}
+#mark{height:20px;color:#666;font-size:14px}
+#note{font-size:24px;line-height:1.4;overflow-wrap:anywhere;max-width:100%}
+canvas{width:192px;height:192px;image-rendering:pixelated}
+[hidden]{display:none!important}
+dialog{margin:auto;background:#151515;color:#eee;border:1px solid #333;border-radius:14px;padding:20px;width:min(320px,90vw)}
+label{display:block;font-size:13px;color:#aaa;margin-bottom:12px}
+input,button{display:block;width:100%;font:inherit;padding:10px;margin-top:5px;border-radius:8px;border:1px solid #333;background:#222;color:#eee}
+</style>
+</head>
+<body>
+<main id="face" aria-label="Clock">
+  <div id="clock"><div id="time"></div><div id="date"></div></div>
+  <canvas id="art" width="16" height="16" hidden></canvas>
+  <div id="note" hidden></div>
+  <div id="mark"></div>
+</main>
+<dialog id="setup">
+  <form method="dialog">
+    <label>Key<input id="key" type="password" autocomplete="off"></label>
+    <label>Start date (optional)<input id="since" type="date"></label>
+    <button>Save</button>
+  </form>
+</dialog>
+<script>
+// A plain clock. Gestures on it: tap tap hold = note, tap tap = thinking of you,
+// hold tap = miss you, hold hold = call me, tap hold = busy, tap hold tap = days.
+// Hold 5 seconds = setup. Notes are kept in memory only, never stored on the phone.
+const $ = (id) => document.getElementById(id);
+const store = { get: (k) => { try { return localStorage.getItem(k) || ''; } catch { return ''; } },
+  set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
+let inbox = null, open = false, hideTimer, seq = '', seqTimer, downAt = 0, longTimer, ignore = false;
+
+const api = async (path, body) => {
+  const r = await fetch('/api/device/' + path, { method: body ? 'POST' : 'GET', headers: { 'x-key': store.get('pocket-key') }, body: body && JSON.stringify(body) });
+  if (!r.ok) throw new Error(r.status);
+  return r.json();
+};
+const mark = (text, ms = 1500) => { $('mark').textContent = text; if (ms) setTimeout(() => { if ($('mark').textContent === text) $('mark').textContent = ''; }, ms); };
+const dot = () => { $('mark').textContent = inbox?.unread ? '·' : ''; };
+
+function tick() {
+  const now = new Date();
+  $('time').textContent = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+  $('date').textContent = now.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' });
+  if (open && inbox?.art) paint(inbox.art);
+}
+function paint(hex) {
+  if (!/^(?:[0-9a-f]{64}){1,2}$/.test(hex)) return;
+  const c = $('art').getContext('2d'), f = Math.floor(Date.now() / 400) % (hex.length / 64);
+  c.clearRect(0, 0, 16, 16); c.fillStyle = '#ff8fb3';
+  for (let y = 0; y < 16; y++) {
+    const row = parseInt(hex.substr(f * 64 + y * 4, 4), 16);
+    for (let x = 0; x < 16; x++) if (row & (0x8000 >> x)) c.fillRect(x, y, 1, 1);
+  }
+}
+function hide() {
+  open = false; clearTimeout(hideTimer);
+  $('clock').hidden = false; $('art').hidden = $('note').hidden = true; $('note').textContent = ''; dot();
+}
+function show(text, art) {
+  open = true; clearTimeout(hideTimer);
+  $('clock').hidden = true; $('note').hidden = false; $('note').textContent = text; $('art').hidden = !art;
+  if (art) paint(art);
+  $('mark').textContent = '';
+  hideTimer = setTimeout(hide, 15000);
+}
+async function sync() {
+  if (!store.get('pocket-key') || document.hidden) return;
+  try { inbox = await api('inbox'); if (!open) dot(); } catch {}
+}
+async function reveal() {
+  await sync();
+  if (!inbox?.id) return show('♥', '');
+  show(inbox.text ? '♥ ' + inbox.text : '', inbox.art);
+  if (inbox.unread) { inbox.unread = false; api('read', { id: inbox.id }).catch(() => { inbox.unread = true; }); }
+}
+function days() {
+  const v = store.get('pocket-since');
+  if (!v) return;
+  const [y, m, d] = v.split('-').map(Number), n = new Date(), today = Date.UTC(n.getFullYear(), n.getMonth(), n.getDate());
+  let next = Date.UTC(n.getFullYear(), m - 1, d);
+  if (next < today) next = Date.UTC(n.getFullYear() + 1, m - 1, d);
+  show(Math.max(0, Math.round((today - Date.UTC(y, m - 1, d)) / 864e5)) + ' days of us · ' + Math.round((next - today) / 864e5) + ' to the next anniversary', '');
+}
+function run(p) {
+  if (p === 'SSL') return reveal();
+  if (p === 'SLS') return days();
+  const kind = { SS: 'love', LS: 'miss', LL: 'call', SL: 'busy' }[p];
+  if (kind) api('tap', { kind }).then(() => mark('✓'), () => mark('✕'));
+}
+const face = $('face');
+face.addEventListener('pointerdown', (e) => {
+  if (!e.isPrimary) return;
+  downAt = Date.now(); ignore = false; clearTimeout(seqTimer);
+  if (open) { hide(); seq = ''; ignore = true; return; }
+  longTimer = setTimeout(() => {
+    ignore = true; seq = '';
+    $('key').value = store.get('pocket-key'); $('since').value = store.get('pocket-since'); $('setup').showModal();
+  }, 5000);
+});
+face.addEventListener('pointerup', (e) => {
+  if (!e.isPrimary) return;
+  clearTimeout(longTimer);
+  if (ignore || !downAt) return;
+  seq += Date.now() - downAt >= 600 ? 'L' : 'S';
+  seqTimer = setTimeout(() => { const p = seq; seq = ''; run(p); }, 700);
+});
+face.addEventListener('pointercancel', () => { clearTimeout(longTimer); seq = ''; });
+face.addEventListener('contextmenu', (e) => e.preventDefault());
+$('setup').addEventListener('close', () => {
+  store.set('pocket-key', $('key').value.trim()); store.set('pocket-since', $('since').value); sync();
+});
+// Leaving the app hides the note at once.
+document.addEventListener('visibilitychange', () => { if (document.hidden) { hide(); seq = ''; } else sync(); });
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/pocket-sw.js', { scope: '/pocket' }).catch(() => {});
+tick(); setInterval(tick, 400); sync(); setInterval(sync, 15000);
+</script>
+</body>
+</html>
