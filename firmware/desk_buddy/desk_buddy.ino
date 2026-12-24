@@ -153,6 +153,8 @@ void networkTask(void*) {
           message = String((const char*)(doc["text"] | ""));
           art = String((const char*)(doc["art"] | ""));
           unread = doc["unread"] | false;
+        } else if (!(doc["unread"] | false)) {
+          unread = false;              // opened on the phone version
         }
         xSemaphoreGive(lock);
       }
