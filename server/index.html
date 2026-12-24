@@ -176,6 +176,10 @@ $('since').value=localStorage.getItem('desk-buddy-since')||'';
 $('since').onchange=()=>localStorage.setItem('desk-buddy-since',$('since').value);
 const REPLIES={love:'thinking of you',miss:'miss you',call:'call me when you can',busy:'busy right now, later'};
 const lastReply=t=>!t?'none yet':typeof t==='string'?'thinking of you, '+niceTime(t):(REPLIES[t.kind]||t.kind)+', '+niceTime(t.at);
+async function sendSimulatedReply(kind){
+ try{await api('/api/simulation/tap',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind})});$('deviceStatus').textContent='Simulator sent “'+REPLIES[kind]+'” to Telegram.';}
+ catch(e){$('deviceStatus').textContent=e.message==='wrong key'?'Enter your sender key to send simulator gestures to Telegram.':'Telegram gesture failed: '+e.message;}
+}
 function daysScreen(){
  const v=$('since').value;if(!v)return '<small>Pick a “together since” date below</small>';
  const [y,mo,d]=v.split('-').map(Number),n=new Date(),today=Date.UTC(n.getFullYear(),n.getMonth(),n.getDate());
@@ -277,10 +281,10 @@ function applyPattern(p){
  }else if(p==='SS'){
    if(state.screen==='EYES'){state.mood='HAPPY';state.moodAt=Date.now();}
    beep(720);setTimeout(()=>beep(920,'sine',.13),100);
-   $('deviceStatus').textContent='Simulated double tap. The real device sends the Telegram alert.';
+   sendSimulatedReply('love');
  }else if(p==='LS'||p==='LL'||p==='SL'){
    if(state.screen==='EYES'){state.mood='HAPPY';state.moodAt=Date.now();}
-   $('deviceStatus').textContent='Simulated reply: “'+REPLIES[{LS:'miss',LL:'call',SL:'busy'}[p]]+'”. The real device sends it to Telegram.';
+   sendSimulatedReply({LS:'miss',LL:'call',SL:'busy'}[p]);
  }else if(p==='SLS'){state.screen='DAYS';
  }else if(p==='SSS'&&state.screen==='EYES'){state.mood='ANGRY';state.moodAt=Date.now();beep(240,'sawtooth',.2);}
  else if(p==='S'&&state.screen==='EYES'){state.mood='HAPPY';state.moodAt=Date.now();beep(650);setTimeout(()=>beep(880,'sine',.14),100);}
