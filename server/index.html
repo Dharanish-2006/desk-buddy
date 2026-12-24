@@ -19,7 +19,7 @@ body.light{color:#1e2533;background:radial-gradient(ellipse at 7% 0%,#e3d6f1 0,t
 <section class="hero"><div><div class="eyebrow">A little hello, whenever she needs one</div><h1>Your note, on her desk.</h1><p>Explore the little robot before the hardware arrives. Try the animated moods, clock, weather, touch gestures and Wi‑Fi setup walkthrough, then send her a private note.</p></div><span class="pill" id="modeChip">Simulator mode · Online</span></section>
 <div class="grid">
 <section class="card" id="send"><div class="card-head"><div><div class="kicker">01 · Private notes</div><h2>Send her a note</h2><p class="subtle">Notes stay in your history. The newest one waits inside the device.</p></div></div>
-<label for="key">Sender key</label><div class="keyrow"><input id="key" type="password" placeholder="Your sender key" autocomplete="current-password"><button id="forget" class="secondary small" type="button">Forget</button></div><p class="hint">Saved only in this browser, so you don’t need to enter it each time.</p><label for="text">Your message</label><textarea id="text" maxlength="80" rows="3" placeholder="A tiny thought for her…"></textarea><label>Pixel emoji or doodle (optional)</label><div id="presets" class="presets"></div><details id="doodle"><summary>Draw your own</summary><div id="pad" class="pad" aria-label="16 by 16 drawing grid"></div><div class="presets"><button type="button" class="secondary small" id="frameBtn">Editing frame 1</button><button type="button" class="secondary small" id="clearArt">Remove drawing</button></div><p class="hint">Draw frame 2 as well to make it move.</p></details><canvas id="artPreview" class="art hidden" width="16" height="16" aria-label="Drawing preview"></canvas><button id="sendButton">Send message ↗</button><p id="out" class="status" aria-live="polite"></p></section>
+<label for="key">Sender key</label><div class="keyrow"><input id="key" type="password" placeholder="Your sender key" autocomplete="current-password"><button id="forget" class="secondary small" type="button">Forget</button></div><p class="hint">Saved only in this browser, so you don’t need to enter it each time.</p><label for="text">Your message</label><textarea id="text" maxlength="80" rows="3" placeholder="A tiny thought for her…"></textarea><label>Pixel emoji or doodle (optional)</label><div id="presets" class="presets"></div><details id="doodle"><summary>Draw your own</summary><div id="pad" class="pad" aria-label="16 by 16 drawing grid"></div><div class="presets"><button type="button" class="secondary small" id="frameBtn">Editing frame 1</button><button type="button" class="secondary small" id="clearArt">Remove drawing</button></div><p class="hint">Draw frame 2 as well to make it move.</p></details><canvas id="artPreview" class="art hidden" width="16" height="16" aria-label="Drawing preview"></canvas><label for="unlock">Unlock later (optional, your local time)</label><input id="unlock" type="datetime-local"><button id="sendButton">Send message ↗</button><p id="out" class="status" aria-live="polite"></p></section>
 <section class="card" id="device"><div class="card-head"><div><div class="kicker">02 · Device simulator</div><h2>Meet Desk Buddy</h2><p class="subtle">Touch the OLED or use the buttons to try each gesture.</p></div><button id="offlineToggle" class="secondary small" type="button">Simulate offline</button></div>
 <div class="device"><div id="screen" class="screen" tabindex="0" role="button" aria-label="Simulated Desk Buddy OLED screen"></div><p class="screenfoot">128 × 64 OLED · animated face · touch sensor</p></div>
 <div class="device-meta"><span>Mood: <b id="moodValue">Normal</b></span><span>Screen: <b id="screenValue">BOOT</b></span><span id="modeValue">Mode: Online</span></div>
@@ -86,14 +86,14 @@ function drawScreen(){
  if(state.screen==='SECRET'){
    if(now-state.revealAt>15000){state.screen='EYES';drawScreen();return;}
    if(now-state.revealAt<3000){screen.innerHTML='<span class="heart">♥</span>';return;}
-   const m=state.messages[state.messages.length-1];const age=now-state.revealAt;
+   const m=newestNote();const age=now-state.revealAt;
    if(artTag(m)&&(!m.text||age<7000)){if(screen.dataset.art!==m.art||!screen.querySelector('canvas')){screen.innerHTML=artTag(m);screen.dataset.art=m.art;}paint(screen.querySelector('canvas'),m.art);return;}
    screen.innerHTML='<span class="note">♥<br>'+(m?escapeHtml(m.text):'Missing you')+'</span>';return;
  }
  if(state.screen==='CLOCK'){
    const d=new Date().toLocaleString('en-GB',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',hour12:false});
    const date=new Date().toLocaleDateString('en-GB',{timeZone:'Asia/Kolkata',day:'2-digit',month:'2-digit',year:'numeric'});
-   screen.innerHTML='<span class="clock">'+d+'</span><span class="date">'+date+'</span>'+(state.messages.some(m=>!m.read)?'<span class="dot"></span>':'');return;
+   screen.innerHTML='<span class="clock">'+d+'</span><span class="date">'+date+'</span>'+(newestNote()&&!newestNote().read?'<span class="dot"></span>':'');return;
  }
  if(state.screen==='WEATHER'){
    if(state.mode==='Offline'){screen.innerHTML='<strong>WEATHER</strong><span style="font-size:20px;margin-top:20px">OFFLINE</span><small style="margin-top:8px">No internet connection</small>';return;}
@@ -109,7 +109,7 @@ function drawScreen(){
 function renderHistory(){
  const box=$('history');
  if(!state.messages.length){box.innerHTML='<div class="empty">No messages yet.</div>';return;}
- box.innerHTML=[...state.messages].reverse().map(m=>'<article class="message"><span class="badge">'+(m.read?'Opened':'Not opened')+'</span><span class="hint"> · '+escapeHtml(niceTime(m.createdAt))+'</span><p>'+escapeHtml(m.text)+'</p>'+artTag(m)+'</article>').join('');
+ box.innerHTML=[...state.messages].reverse().map(m=>'<article class="message"><span class="badge">'+escapeHtml(noteStatus(m))+'</span><span class="hint"> · '+escapeHtml(niceTime(m.createdAt))+'</span><p>'+escapeHtml(m.text)+'</p>'+artTag(m)+'</article>').join('');
 }
 // ---------- pixel art: 16x16, one bit per pixel, 64 hex characters per frame ----------
 const toHex=rows=>rows.map(r=>parseInt(r.padEnd(16,'.').replace(/[^.]/g,'1').replace(/\./g,'0'),2).toString(16).padStart(4,'0')).join('');
@@ -135,6 +135,9 @@ $('frameBtn').onclick=()=>{frame=1-frame;$('frameBtn').textContent='Editing fram
 $('clearArt').onclick=()=>{art=['',''];drawPad();};
 setInterval(()=>{const v=artValue(),p=$('artPreview');p.classList.toggle('hidden',!v);if(v)paint(p,v);document.querySelectorAll('canvas[data-art]').forEach(c=>paint(c,c.dataset.art));},200);
 const artTag=m=>/^(?:[0-9a-f]{64}){1,2}$/.test(m?.art||'')?'<canvas class="art" width="16" height="16" data-art="'+m.art+'"></canvas>':'';
+const locked=m=>m.unlockAt&&Date.parse(m.unlockAt)>Date.now();
+const newestNote=()=>state.messages.filter(m=>!locked(m)).reduce((b,m)=>!b||Date.parse(m.unlockAt||m.createdAt)>=Date.parse(b.unlockAt||b.createdAt)?m:b,null);
+const noteStatus=m=>locked(m)?'Unlocks '+niceTime(m.unlockAt):m.readAt?'Seen '+niceTime(m.readAt):m.read?'Opened':'Not opened';
 async function refresh(){
  if(!$('key').value){$('deviceStatus').textContent='Enter your sender key to sync messages; use “Load sample note” to try the simulator.';return;}
  try{
@@ -145,14 +148,14 @@ async function refresh(){
    $('deviceStatus').textContent=s.lastSeen&&seen<45000?'Device checked in '+Math.floor(seen/1000)+' seconds ago. Last Telegram alert: '+niceTime(s.taps?.[0])+'.':'Device not checked in recently. Last check-in: '+niceTime(s.lastSeen)+'.';
  }catch(e){if(!state.forcedOffline)state.mode=navigator.onLine?'Online':'Offline';$('deviceStatus').textContent=e.message;drawScreen();}
 }
-$('sendButton').onclick=async()=>{try{await api('/api/message',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:$('text').value,art:artValue()})});$('text').value='';art=['',''];drawPad();$('out').textContent='Sent. It was added to your message history.';await refresh();}catch(e){$('out').textContent=e.message;}};
+$('sendButton').onclick=async()=>{try{await api('/api/message',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:$('text').value,art:artValue(),unlockAt:$('unlock').value?new Date($('unlock').value).toISOString():null})});$('unlock').value='';$('text').value='';art=['',''];drawPad();$('out').textContent='Sent. It was added to your message history.';await refresh();}catch(e){$('out').textContent=e.message;}};
 $('refresh').onclick=refresh;
 $('demo').onclick=()=>{state.messages=[{id:-1,text:'I hope this makes you smile today.',createdAt:new Date().toISOString(),read:false}];renderHistory();drawScreen();$('deviceStatus').textContent='Sample mode: this note stays in the simulator and is not sent to the server.';};
 function applyPattern(p){
  state.sequence='';
  if(p==='SSL'){
    state.screen='SECRET';state.revealAt=Date.now();drawScreen();
-   const newest=state.messages[state.messages.length-1];
+   const newest=newestNote();
    if(newest&&!newest.read&&newest.id>0)api('/api/simulation/read',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:newest.id})}).then(refresh).catch(e=>$('deviceStatus').textContent='Simulator preview: '+e.message);
    else if(newest){newest.read=true;renderHistory();}
  }else if(p==='SS'){

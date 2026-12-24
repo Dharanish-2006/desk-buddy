@@ -30,12 +30,15 @@ try { db = { ...db, ...JSON.parse(fs.readFileSync(FILE, 'utf8')) }; } catch {}
 if (!Array.isArray(db.messages)) {
   db.messages = db.id && db.text ? [{ id: db.id, text: db.text, createdAt: new Date().toISOString(), read: !db.unread }] : [];
 }
-if (db.messages.length) {
-  const latest = db.messages[db.messages.length - 1];
-  db.id = latest.id;
-  db.text = latest.text;
-  db.unread = !latest.read;
-}
+
+// A scheduled note stays invisible to the device until its unlock time.
+const shownAt = (m) => Date.parse(m.unlockAt || m.createdAt) || 0;
+const visible = () => db.messages.filter((m) => !m.unlockAt || Date.parse(m.unlockAt) <= Date.now());
+const newest = () => visible().reduce((best, m) => (!best || shownAt(m) >= shownAt(best) ? m : best), null);
+const inbox = () => {
+  const m = newest();
+  return { id: m?.id || 0, text: m?.text || '', art: m?.art || '', unread: Boolean(m && !m.read) };
+};
 
 let pool;
 if (DATABASE_URL) {
@@ -65,6 +68,8 @@ async function initStorage() {
     is_read BOOLEAN NOT NULL DEFAULT FALSE
   )`);
   await pool.query('ALTER TABLE desk_buddy_messages ADD COLUMN IF NOT EXISTS art TEXT');
+  await pool.query('ALTER TABLE desk_buddy_messages ADD COLUMN IF NOT EXISTS unlock_at TIMESTAMPTZ');
+  await pool.query('ALTER TABLE desk_buddy_messages ADD COLUMN IF NOT EXISTS read_at TIMESTAMPTZ');
   await pool.query(`CREATE TABLE IF NOT EXISTS desk_buddy_state (
     id SMALLINT PRIMARY KEY CHECK (id = 1),
     last_seen TIMESTAMPTZ,
@@ -85,16 +90,12 @@ async function initStorage() {
     [db.lastSeen, JSON.stringify(db.taps)],
   );
   const [messages, meta] = await Promise.all([
-    pool.query('SELECT id, text, art, created_at, is_read FROM desk_buddy_messages ORDER BY id'),
+    pool.query('SELECT id, text, art, created_at, is_read, unlock_at, read_at FROM desk_buddy_messages ORDER BY id'),
     pool.query('SELECT last_seen, taps FROM desk_buddy_state WHERE id = 1'),
   ]);
-  db.messages = messages.rows.map((row) => ({ id: Number(row.id), text: row.text, art: row.art || '', createdAt: row.created_at.toISOString(), read: row.is_read }));
+  db.messages = messages.rows.map((row) => ({ id: Number(row.id), text: row.text, art: row.art || '', createdAt: row.created_at.toISOString(), read: row.is_read, unlockAt: row.unlock_at?.toISOString() || null, readAt: row.read_at?.toISOString() || null }));
   db.lastSeen = meta.rows[0]?.last_seen?.toISOString() || null;
   db.taps = meta.rows[0]?.taps || [];
-  const latest = db.messages[db.messages.length - 1];
-  db.id = latest?.id || 0;
-  db.text = latest?.text || '';
-  db.unread = Boolean(latest && !latest.read);
   console.log('Using Postgres storage.');
 }
 
@@ -130,14 +131,20 @@ const readBody = (req) => new Promise((resolve) => {
 });
 const insertMessage = async (message) => {
   if (pool) await pool.query(
-    'INSERT INTO desk_buddy_messages (id, text, created_at, is_read, art) VALUES ($1, $2, $3, FALSE, $4)',
-    [message.id, message.text, message.createdAt, message.art],
+    'INSERT INTO desk_buddy_messages (id, text, created_at, is_read, art, unlock_at) VALUES ($1, $2, $3, FALSE, $4, $5)',
+    [message.id, message.text, message.createdAt, message.art, message.unlockAt],
   );
   else save();
 };
-const markReadThrough = async (id) => {
-  if (pool) await pool.query('UPDATE desk_buddy_messages SET is_read = TRUE WHERE id <= $1', [id]);
-  else save();
+// Opening a note also clears the older ones it replaced, but never a still-locked one.
+const markRead = async (item) => {
+  const readAt = new Date().toISOString();
+  const done = visible().filter((m) => !m.read && shownAt(m) <= shownAt(item));
+  if (!done.length) return;
+  for (const m of done) Object.assign(m, { read: true, readAt: m === item ? readAt : null });
+  if (!pool) return save();
+  await pool.query('UPDATE desk_buddy_messages SET is_read = TRUE, read_at = CASE WHEN id = $2 THEN $3::timestamptz ELSE read_at END WHERE id = ANY($1::bigint[])',
+    [done.map((m) => m.id), item.id, readAt]);
 };
 
 const server = http.createServer(async (req, res) => {
@@ -163,28 +170,31 @@ const server = http.createServer(async (req, res) => {
         // 16x16 one-bit drawing: 64 hex characters per frame, up to 2 frames.
         if (art && !/^(?:[0-9a-f]{64}){1,2}$/.test(art)) return send(res, 400, { error: 'invalid drawing' });
         if ((!text && !art) || text.length > 80) return send(res, 400, { error: 'Write 1 to 80 English characters or add a drawing' });
-        const id = Math.max(Date.now() % 2000000000, db.id + 1);
-        const message = { id, text, art, createdAt: new Date().toISOString(), read: false };
+        let unlockAt = null;
+        if (body.unlockAt) {
+          const when = Date.parse(body.unlockAt);
+          if (!(when > Date.now() - 60000 && when < Date.now() + 366 * 86400000)) return send(res, 400, { error: 'Pick a time within the next year' });
+          unlockAt = new Date(when).toISOString();
+        }
+        const id = Math.max(Date.now() % 2000000000, ...db.messages.map((m) => m.id + 1));
+        const message = { id, text, art, createdAt: new Date().toISOString(), read: false, unlockAt, readAt: null };
         await insertMessage(message);
         db.messages.push(message);
-        Object.assign(db, { id, text, unread: true });
+        if (!pool) save();
         return send(res, 200, { ok: true, id });
       }
-      case 'GET /api/status':
-        return send(res, 200, { text: db.text, unread: db.unread, messages: db.messages, taps: db.taps, lastSeen: db.lastSeen });
+      case 'GET /api/status': {
+        const { text, unread } = inbox();
+        return send(res, 200, { text, unread, messages: db.messages, taps: db.taps, lastSeen: db.lastSeen });
+      }
       case 'GET /api/device/inbox':
         db.lastSeen = new Date().toISOString();
         await persistState();
-        return send(res, 200, { id: db.id, text: db.text, art: db.messages[db.messages.length - 1]?.art || '', unread: db.unread });
+        return send(res, 200, inbox());
       case 'POST /api/device/read':
       case 'POST /api/simulation/read': {
-        const item = db.messages.find((message) => message.id === Number(body.id));
-        if (item) {
-          await markReadThrough(item.id);
-          for (const message of db.messages) if (message.id <= item.id) message.read = true;
-          db.unread = db.messages[db.messages.length - 1]?.read === false;
-          return send(res, 200, { ok: true });
-        }
+        const item = visible().find((m) => m.id === Number(body.id));
+        if (item) await markRead(item);
         return send(res, 200, { ok: true });
       }
       case 'POST /api/device/tap':
