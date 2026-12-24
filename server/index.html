@@ -170,7 +170,7 @@ $('forget').onclick=()=>{localStorage.removeItem(KEY_STORE);$('key').value='';$(
 const api=async(url,opts={})=>{const r=await fetch(url,{...opts,headers:{'x-key':$('key').value,...(opts.headers||{})}});const data=await r.json();if(!r.ok)throw new Error(data.error||`Request failed (${r.status})`);return data;};
 const escapeHtml=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const niceTime=t=>t?new Date(t).toLocaleString():'never';
-let state={screen:'BOOT',mood:'NORMAL',moodAt:0,lastTouchAt:Date.now(),screenAt:Date.now(),bootUntil:Date.now()+3000,sequence:'',sequenceTimer:0,revealAt:0,timerEnd:0,timerRunning:false,messages:[],mode:navigator.onLine?'Online':'Offline',forcedOffline:false,weather:null,locationName:'Chennai'};
+let state={screen:'BOOT',mood:'NORMAL',moodAt:0,lastTouchAt:Date.now(),screenAt:Date.now(),bootUntil:Date.now()+3000,sequence:'',sequenceTimer:0,revealAt:0,timerEnd:0,timerRunning:false,messages:[],sampleMode:false,mode:navigator.onLine?'Online':'Offline',forcedOffline:false,weather:null,locationName:'Chennai'};
 const weatherNames={0:'Clear',1:'Mostly clear',2:'Partly cloudy',3:'Overcast',45:'Fog',48:'Fog',51:'Drizzle',61:'Rain',71:'Snow',80:'Showers',95:'Storm'};
 $('since').value=localStorage.getItem('desk-buddy-since')||'';
 $('since').onchange=()=>localStorage.setItem('desk-buddy-since',$('since').value);
@@ -212,7 +212,7 @@ function drawScreen(){
    screen.innerHTML='<span class="clock">'+d+'</span><span class="date">'+date+'</span>'+(newestNote()&&!newestNote().read?'<span class="dot"></span>':'');return;
  }
  if(state.screen==='WEATHER'){
-   if(state.mode==='Offline'){screen.innerHTML='<strong>WEATHER</strong><span style="font-size:20px;margin-top:20px">OFFLINE</span><small style="margin-top:8px">No internet connection</small>';return;}
+   if(state.forcedOffline||!navigator.onLine){screen.innerHTML='<strong>WEATHER</strong><span style="font-size:20px;margin-top:20px">OFFLINE</span><small style="margin-top:8px">No internet connection</small>';return;}
    const w=state.weather;
    screen.innerHTML=w?'<strong>WEATHER</strong><span style="font-size:28px;margin-top:9px">'+w.temperature.toFixed(1)+' °C</span><small>'+escapeHtml(w.name)+' · '+escapeHtml(w.condition)+'</small><small>Humidity '+w.humidity+'% · Wind '+w.wind+' km/h</small>':'<strong>WEATHER</strong><small style="margin-top:16px">Use “Preview weather”</small>';return;
  }
@@ -257,16 +257,16 @@ const noteStatus=m=>locked(m)?'Unlocks '+niceTime(m.unlockAt):m.readAt?'Seen '+n
 async function refresh(){
  if(!$('key').value){$('deviceStatus').textContent='Enter your sender key to sync messages; use “Load sample note” to try the simulator.';return;}
  try{
-   const s=await api('/api/status');state.messages=s.messages||[];renderHistory();
+   const s=await api('/api/status');if(!state.sampleMode){state.messages=s.messages||[];renderHistory();}
    const seen=s.lastSeen?Date.now()-new Date(s.lastSeen).getTime():Infinity;
    if(!state.forcedOffline)state.mode=navigator.onLine&&seen<45000?'Online':'Offline';
    drawScreen();
    $('deviceStatus').textContent=s.lastSeen&&seen<45000?'Device checked in '+Math.floor(seen/1000)+' seconds ago. Last reply: '+lastReply(s.taps?.[0])+'.':'Device not checked in recently. Last check-in: '+niceTime(s.lastSeen)+'.';
  }catch(e){if(!state.forcedOffline)state.mode=navigator.onLine?'Online':'Offline';$('deviceStatus').textContent=e.message;drawScreen();}
 }
-$('sendButton').onclick=async()=>{const btn=$('sendButton'),out=$('out');btn.disabled=true;btn.textContent='Sending';out.className='status';out.textContent='';try{await api('/api/message',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:$('text').value,art:artValue(),unlockAt:$('unlock').value?new Date($('unlock').value).toISOString():null})});$('unlock').value='';$('text').value='';art=['',''];drawPad();out.className='status ok';out.textContent='Sent.';$('count').textContent='0 / 80';await refresh();}catch(e){out.className='status bad';out.textContent=e.message;}finally{btn.disabled=false;btn.textContent='Send note';}};
-$('refresh').onclick=refresh;
-$('demo').onclick=()=>{state.messages=[{id:-1,text:'I hope this makes you smile today.',createdAt:new Date().toISOString(),read:false}];renderHistory();drawScreen();$('deviceStatus').textContent='Sample mode: this note stays in the simulator and is not sent to the server.';};
+$('sendButton').onclick=async()=>{const btn=$('sendButton'),out=$('out');btn.disabled=true;btn.textContent='Sending';out.className='status';out.textContent='';try{await api('/api/message',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:$('text').value,art:artValue(),unlockAt:$('unlock').value?new Date($('unlock').value).toISOString():null})});state.sampleMode=false;$('unlock').value='';$('text').value='';art=['',''];drawPad();out.className='status ok';out.textContent='Sent.';$('count').textContent='0 / 80';await refresh();}catch(e){out.className='status bad';out.textContent=e.message;}finally{btn.disabled=false;btn.textContent='Send note';}};
+$('refresh').onclick=()=>{state.sampleMode=false;refresh();};
+$('demo').onclick=()=>{state.sampleMode=true;state.messages=[{id:-1,text:'I hope this makes you smile today.',createdAt:new Date().toISOString(),read:false}];renderHistory();drawScreen();$('deviceStatus').textContent='Sample mode: this note stays in the simulator and is not sent to the server.';};
 function applyPattern(p){
  state.sequence='';
  if(p==='SSL'){
@@ -329,7 +329,7 @@ $('locate').onclick=()=>{
 $('weatherNow').onclick=async()=>{
  const city=weatherCities.find(c=>c.name===$('city').value)||weatherCities[0],lat=city.lat,lon=city.lon;
  $('locationStatus').textContent='Getting current weather…';
- try{const r=await fetch('https://api.open-meteo.com/v1/forecast?latitude='+lat+'&longitude='+lon+'&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m');if(!r.ok)throw Error('weather unavailable');const d=await r.json(),c=d.current;state.weather={temperature:c.temperature_2m,humidity:c.relative_humidity_2m,wind:c.wind_speed_10m,condition:weatherNames[c.weather_code]||'Current weather',name:city.name};$('locationStatus').textContent='Weather loaded for '+city.name+'. Open the simulator clock and tap once to see it.';state.mode='Online';}catch(e){state.weather={temperature:22.4,humidity:58,wind:9,condition:'Partly cloudy',name:'Sample forecast'};$('locationStatus').textContent='Live weather did not load. Showing a sample forecast.';}
+ try{const r=await fetch('https://api.open-meteo.com/v1/forecast?latitude='+lat+'&longitude='+lon+'&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m');if(!r.ok)throw Error('weather unavailable');const d=await r.json(),c=d.current;state.weather={temperature:c.temperature_2m,humidity:c.relative_humidity_2m,wind:c.wind_speed_10m,condition:weatherNames[c.weather_code]||'Current weather',name:city.name};$('locationStatus').textContent='Weather loaded for '+city.name+'. Open the simulator clock and tap once to see it.';}catch(e){state.weather={temperature:22.4,humidity:58,wind:9,condition:'Partly cloudy',name:'Sample forecast'};$('locationStatus').textContent='Live weather did not load. Showing a sample forecast.';}
 };
 $('showCode').onclick=async()=>{const box=$('codeBox');box.classList.toggle('hidden');if(!box.dataset.loaded){try{const r=await fetch('/firmware/desk_buddy/desk_buddy.ino');box.textContent=await r.text();box.dataset.loaded='1';}catch(e){box.textContent='Unable to load firmware source.';}}};
 $('copyCode').onclick=async()=>{const r=await fetch('/firmware/desk_buddy/desk_buddy.ino');await navigator.clipboard.writeText(await r.text());$('copyCode').textContent='Copied';setTimeout(()=>$('copyCode').textContent='Copy firmware',1800);};

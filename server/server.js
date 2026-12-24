@@ -36,6 +36,7 @@ try { db = { ...db, ...JSON.parse(fs.readFileSync(FILE, 'utf8')) }; } catch {}
 if (!Array.isArray(db.messages)) {
   db.messages = db.id && db.text ? [{ id: db.id, text: db.text, createdAt: new Date().toISOString(), read: !db.unread }] : [];
 }
+let nextLocalMessageId = Math.max(Date.now() % 2000000000, ...db.messages.map((m) => Number(m.id) + 1));
 
 // A scheduled note stays invisible to the device until its unlock time.
 const shownAt = (m) => Date.parse(m.unlockAt || m.createdAt) || 0;
@@ -73,6 +74,8 @@ async function initStorage() {
     created_at TIMESTAMPTZ NOT NULL,
     is_read BOOLEAN NOT NULL DEFAULT FALSE
   )`);
+  await pool.query('CREATE SEQUENCE IF NOT EXISTS desk_buddy_message_id_seq AS BIGINT');
+  await pool.query("ALTER TABLE desk_buddy_messages ALTER COLUMN id SET DEFAULT nextval('desk_buddy_message_id_seq')");
   await pool.query('ALTER TABLE desk_buddy_messages ADD COLUMN IF NOT EXISTS art TEXT');
   await pool.query('ALTER TABLE desk_buddy_messages ADD COLUMN IF NOT EXISTS unlock_at TIMESTAMPTZ');
   await pool.query('ALTER TABLE desk_buddy_messages ADD COLUMN IF NOT EXISTS read_at TIMESTAMPTZ');
@@ -91,6 +94,7 @@ async function initStorage() {
     }
     console.log(`Imported ${db.messages.length} existing message(s) into Postgres.`);
   }
+  await pool.query("SELECT setval('desk_buddy_message_id_seq', COALESCE(MAX(id), 0) + 1, false) FROM desk_buddy_messages");
   await pool.query(
     `INSERT INTO desk_buddy_state (id, last_seen, taps) VALUES (1, $1, $2::jsonb) ON CONFLICT (id) DO NOTHING`,
     [db.lastSeen, JSON.stringify(db.taps)],
@@ -138,11 +142,12 @@ const readBody = (req) => new Promise((resolve) => {
   req.on('end', () => { try { resolve(JSON.parse(raw || '{}') || {}); } catch { resolve({}); } });
 });
 const insertMessage = async (message) => {
-  if (pool) await pool.query(
-    'INSERT INTO desk_buddy_messages (id, text, created_at, is_read, art, unlock_at) VALUES ($1, $2, $3, FALSE, $4, $5)',
-    [message.id, message.text, message.createdAt, message.art, message.unlockAt],
+  if (!pool) return nextLocalMessageId++;
+  const result = await pool.query(
+    'INSERT INTO desk_buddy_messages (text, created_at, is_read, art, unlock_at) VALUES ($1, $2, FALSE, $3, $4) RETURNING id',
+    [message.text, message.createdAt, message.art, message.unlockAt],
   );
-  else save();
+  return Number(result.rows[0].id);
 };
 // Opening a note also clears the older ones it replaced, but never a still-locked one.
 const markRead = async (item) => {
@@ -184,12 +189,12 @@ const server = http.createServer(async (req, res) => {
           if (!(when > Date.now() - 60000 && when < Date.now() + 366 * 86400000)) return send(res, 400, { error: 'Pick a time within the next year' });
           unlockAt = new Date(when).toISOString();
         }
-        const id = Math.max(Date.now() % 2000000000, ...db.messages.map((m) => m.id + 1));
-        const message = { id, text, art, createdAt: new Date().toISOString(), read: false, unlockAt, readAt: null };
-        await insertMessage(message);
+        const message = { id: 0, text, art, createdAt: new Date().toISOString(), read: false, unlockAt, readAt: null };
+        message.id = await insertMessage(message);
         db.messages.push(message);
+        db.messages.sort((a, b) => a.id - b.id);
         if (!pool) save();
-        return send(res, 200, { ok: true, id });
+        return send(res, 200, { ok: true, id: message.id });
       }
       case 'GET /api/status': {
         const { text, unread } = inbox();
