@@ -23,6 +23,7 @@ Mood mood = NORMAL;
 // Shared with the network task, guarded by lock
 SemaphoreHandle_t lock;
 String message = "";
+String art = "";            // 16x16 drawing as hex, 64 characters per frame
 long messageId = 0;
 bool unread = false;
 volatile bool sendTap = false;
@@ -147,6 +148,7 @@ void networkTask(void*) {
         if (id != messageId) {
           messageId = id;
           message = String((const char*)(doc["text"] | ""));
+          art = String((const char*)(doc["art"] | ""));
           unread = doc["unread"] | false;
         }
         xSemaphoreGive(lock);
@@ -318,6 +320,18 @@ void wrapped(const String& text) {       // ASCII text, 21 characters a line
   }
 }
 
+// Draws the current frame scaled 3x (48x48) in the middle of the screen.
+void drawArt() {
+  int frames = art.length() / 64;
+  if (frames < 1) return;
+  int start = ((millis() / 400) % frames) * 64;
+  for (int y = 0; y < 16; y++) {
+    uint16_t row = strtoul(art.substring(start + y * 4, start + y * 4 + 4).c_str(), nullptr, 16);
+    for (int x = 0; x < 16; x++)
+      if (row & (0x8000 >> x)) oled.drawBox(40 + x * 3, 8 + y * 3, 3, 3);
+  }
+}
+
 void drawClock(const tm& t, bool synced) {
   char hm[6] = "--:--", date[20] = "connecting...";
   if (synced) {
@@ -343,9 +357,13 @@ void drawSecret(const tm& t, bool synced) {
     else if (bday) centre("Happy birthday", 62);
     return;
   }
-  heart(64, 4, 3 + beat);
   xSemaphoreTake(lock, portMAX_DELAY);
-  wrapped(message.length() ? message : String("Missing you"));
+  if (art.length() && (!message.length() || shown < 7000)) {
+    drawArt();                       // drawing first, then the words
+  } else {
+    heart(64, 4, 3 + beat);
+    wrapped(message.length() ? message : String("Missing you"));
+  }
   xSemaphoreGive(lock);
 }
 

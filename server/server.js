@@ -64,6 +64,7 @@ async function initStorage() {
     created_at TIMESTAMPTZ NOT NULL,
     is_read BOOLEAN NOT NULL DEFAULT FALSE
   )`);
+  await pool.query('ALTER TABLE desk_buddy_messages ADD COLUMN IF NOT EXISTS art TEXT');
   await pool.query(`CREATE TABLE IF NOT EXISTS desk_buddy_state (
     id SMALLINT PRIMARY KEY CHECK (id = 1),
     last_seen TIMESTAMPTZ,
@@ -84,10 +85,10 @@ async function initStorage() {
     [db.lastSeen, JSON.stringify(db.taps)],
   );
   const [messages, meta] = await Promise.all([
-    pool.query('SELECT id, text, created_at, is_read FROM desk_buddy_messages ORDER BY id'),
+    pool.query('SELECT id, text, art, created_at, is_read FROM desk_buddy_messages ORDER BY id'),
     pool.query('SELECT last_seen, taps FROM desk_buddy_state WHERE id = 1'),
   ]);
-  db.messages = messages.rows.map((row) => ({ id: Number(row.id), text: row.text, createdAt: row.created_at.toISOString(), read: row.is_read }));
+  db.messages = messages.rows.map((row) => ({ id: Number(row.id), text: row.text, art: row.art || '', createdAt: row.created_at.toISOString(), read: row.is_read }));
   db.lastSeen = meta.rows[0]?.last_seen?.toISOString() || null;
   db.taps = meta.rows[0]?.taps || [];
   const latest = db.messages[db.messages.length - 1];
@@ -129,8 +130,8 @@ const readBody = (req) => new Promise((resolve) => {
 });
 const insertMessage = async (message) => {
   if (pool) await pool.query(
-    'INSERT INTO desk_buddy_messages (id, text, created_at, is_read) VALUES ($1, $2, $3, FALSE)',
-    [message.id, message.text, message.createdAt],
+    'INSERT INTO desk_buddy_messages (id, text, created_at, is_read, art) VALUES ($1, $2, $3, FALSE, $4)',
+    [message.id, message.text, message.createdAt, message.art],
   );
   else save();
 };
@@ -158,9 +159,12 @@ const server = http.createServer(async (req, res) => {
     switch (route) {
       case 'POST /api/message': {
         const text = String(body.text || '').replace(/[^\x20-\x7e]/g, '').trim();
-        if (!text || text.length > 80) return send(res, 400, { error: '1 to 80 English characters' });
+        const art = String(body.art || '');
+        // 16x16 one-bit drawing: 64 hex characters per frame, up to 2 frames.
+        if (art && !/^(?:[0-9a-f]{64}){1,2}$/.test(art)) return send(res, 400, { error: 'invalid drawing' });
+        if ((!text && !art) || text.length > 80) return send(res, 400, { error: 'Write 1 to 80 English characters or add a drawing' });
         const id = Math.max(Date.now() % 2000000000, db.id + 1);
-        const message = { id, text, createdAt: new Date().toISOString(), read: false };
+        const message = { id, text, art, createdAt: new Date().toISOString(), read: false };
         await insertMessage(message);
         db.messages.push(message);
         Object.assign(db, { id, text, unread: true });
@@ -171,7 +175,7 @@ const server = http.createServer(async (req, res) => {
       case 'GET /api/device/inbox':
         db.lastSeen = new Date().toISOString();
         await persistState();
-        return send(res, 200, { id: db.id, text: db.text, unread: db.unread });
+        return send(res, 200, { id: db.id, text: db.text, art: db.messages[db.messages.length - 1]?.art || '', unread: db.unread });
       case 'POST /api/device/read':
       case 'POST /api/simulation/read': {
         const item = db.messages.find((message) => message.id === Number(body.id));
