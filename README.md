@@ -97,8 +97,14 @@ Enter the home Wi‑Fi and choose a supported weather city. The setup page can u
 | Timer · hold for about 1 second | Start or stop a 25-minute focus session |
 | Tap · tap · hold about 1 second | Reveal the newest private note |
 | Any touch while a note is open | Hide it immediately |
+| Hold · tap | Send “miss you” to Telegram |
+| Hold · hold | Send “call me when you can” |
+| Tap · hold | Send “busy right now, later” |
+| Tap · hold · tap | Show days together and countdowns (set `ANNIV_YEAR` in `config.h`) |
 
 Moods return to Normal after their display time. The normal eyes blink and wander. Clock and weather screens return to the face after 10 seconds without interaction.
+
+A "hold" is about 1 second. Replies make the eyes look happy and show no text.
 
 ## 6. Offline behavior
 

@@ -23,9 +23,9 @@ body.light{color:#1e2533;background:radial-gradient(ellipse at 7% 0%,#e3d6f1 0,t
 <section class="card" id="device"><div class="card-head"><div><div class="kicker">02 · Device simulator</div><h2>Meet Desk Buddy</h2><p class="subtle">Touch the OLED or use the buttons to try each gesture.</p></div><button id="offlineToggle" class="secondary small" type="button">Simulate offline</button></div>
 <div class="device"><div id="screen" class="screen" tabindex="0" role="button" aria-label="Simulated Desk Buddy OLED screen"></div><p class="screenfoot">128 × 64 OLED · animated face · touch sensor</p></div>
 <div class="device-meta"><span>Mood: <b id="moodValue">Normal</b></span><span>Screen: <b id="screenValue">BOOT</b></span><span id="modeValue">Mode: Online</span></div>
-<div class="controls"><button id="short" class="secondary">Tap once</button><button id="tripletap" class="secondary">Tap three times</button><button id="hold" class="secondary">Hold 1 second</button><button id="longhold" class="secondary">Hold 5 seconds</button><button id="sadnow" class="secondary wide">Preview the 60-second idle mood</button></div><p class="hint">Hidden note: <span class="pattern">tap · tap · hold 1 second</span></p>
+<div class="controls"><button id="short" class="secondary">Tap once</button><button id="tripletap" class="secondary">Tap three times</button><button id="hold" class="secondary">Hold 1 second</button><button id="longhold" class="secondary">Hold 5 seconds</button><button id="sadnow" class="secondary wide">Preview the 60-second idle mood</button></div><label for="since">Together since (for the day counter preview)</label><input id="since" type="date"><p class="hint">Hidden note: <span class="pattern">tap · tap · hold 1 second</span></p>
 <div class="controls"><button id="demo" class="secondary">Load sample note</button><button id="refresh" class="secondary">Sync messages</button></div><p id="deviceStatus" class="status" aria-live="polite"></p></section>
-<section class="card wide" id="controls"><div class="card-head"><div><div class="kicker">03 · Touch controls</div><h2>A simple little language</h2><p class="subtle">Tap the OLED simulator, or try a gesture button above.</p></div></div><div class="guide">
+<section class="card wide" id="controls"><div class="card-head"><div><div class="kicker">03 · Touch controls</div><h2>A simple little language</h2><p class="subtle">Tap the OLED simulator, or try a gesture button above.</p></div></div><div class="guide"><div class="gesture"><strong>Quick replies</strong><span>Hold·tap = miss you. Hold·hold = call me. Tap·hold = busy.</span></div><div class="gesture"><strong>Our days</strong><span>Tap · hold · tap shows the day count and countdowns.</span></div>
 <div class="gesture"><strong>Single tap · eyes</strong><span>Happy expression for 5 seconds, with living eyes and a blink.</span></div><div class="gesture"><strong>Triple tap · eyes</strong><span>Angry expression for 5 seconds.</span></div><div class="gesture"><strong>No touch · 60 seconds</strong><span>Sleepy Sad eyes for 20 seconds, then back to Normal.</span></div><div class="gesture"><strong>Hold · 5 seconds</strong><span>Open the clock, or return to the face from clock/weather.</span></div><div class="gesture"><strong>Tap · clock</strong><span>Switch to current weather and humidity.</span></div><div class="gesture"><strong>Tap twice · eyes</strong><span>Quiet Telegram “thinking of you” alert. The simulator shows a preview only.</span></div><div class="gesture"><strong>Tap · tap · hold</strong><span>Show the newest saved note, with a little heart first.</span></div><div class="gesture"><strong>Extra · focus timer</strong><span>Triple tap from clock to open it; tap to return, hold 1 second to start or stop.</span></div>
 </div><p class="footnote">A touch hides a revealed note at once. It also disappears by itself after 15 seconds. The simulator never sends Telegram alerts.</p></section>
 <section class="card wide section" id="setup"><div class="card-head"><div><div class="kicker">04 · First-time setup</div><h2>Connect it from her phone</h2><p class="subtle">The robot creates a small setup hotspot when it needs Wi‑Fi.</p></div><span class="step">One-time setup</span></div>
@@ -67,6 +67,16 @@ const escapeHtml=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>'
 const niceTime=t=>t?new Date(t).toLocaleString():'never';
 let state={screen:'BOOT',mood:'NORMAL',moodAt:0,lastTouchAt:Date.now(),screenAt:Date.now(),bootUntil:Date.now()+3000,sequence:'',sequenceTimer:0,revealAt:0,timerEnd:0,timerRunning:false,messages:[],mode:navigator.onLine?'Online':'Offline',forcedOffline:false,weather:null,locationName:'Chennai'};
 const weatherNames={0:'Clear',1:'Mostly clear',2:'Partly cloudy',3:'Overcast',45:'Fog',48:'Fog',51:'Drizzle',61:'Rain',71:'Snow',80:'Showers',95:'Storm'};
+$('since').value=localStorage.getItem('desk-buddy-since')||'';
+$('since').onchange=()=>localStorage.setItem('desk-buddy-since',$('since').value);
+const REPLIES={love:'thinking of you',miss:'miss you',call:'call me when you can',busy:'busy right now, later'};
+const lastReply=t=>!t?'none yet':typeof t==='string'?'thinking of you, '+niceTime(t):(REPLIES[t.kind]||t.kind)+', '+niceTime(t.at);
+function daysScreen(){
+ const v=$('since').value;if(!v)return '<small>Pick a “together since” date below</small>';
+ const [y,mo,d]=v.split('-').map(Number),n=new Date(),today=Date.UTC(n.getFullYear(),n.getMonth(),n.getDate());
+ let next=Date.UTC(n.getFullYear(),mo-1,d);if(next<today)next=Date.UTC(n.getFullYear()+1,mo-1,d);
+ return '<strong style="font-size:19px">'+Math.max(0,Math.round((today-Date.UTC(y,mo-1,d))/864e5))+' days of us</strong><small style="margin-top:10px">Anniversary in '+Math.round((next-today)/864e5)+'d</small>';
+}
 function screenEyes(){const m=state.mood.toLowerCase();return `<div class="face face-${m}"><div class="eye"><div class="pupil"></div></div><div class="eye"><div class="pupil"></div></div></div>`;}
 function drawScreen(){
  const now=Date.now();
@@ -83,6 +93,7 @@ function drawScreen(){
  let screen=$('screen');
  if(state.screen==='BOOT'){screen.innerHTML='<strong style="font-size:19px;letter-spacing:2px">DESK BUDDY</strong><small style="margin-top:8px">your little companion</small>';return;}
  if(state.screen==='EYES'){screen.innerHTML=screenEyes();return;}
+ if(state.screen==='DAYS'){if(now-state.screenAt>=10000){state.screen='EYES';drawScreen();return;}screen.innerHTML=daysScreen();return;}
  if(state.screen==='SECRET'){
    if(now-state.revealAt>15000){state.screen='EYES';drawScreen();return;}
    if(now-state.revealAt<3000){screen.innerHTML='<span class="heart">♥</span>';return;}
@@ -145,7 +156,7 @@ async function refresh(){
    const seen=s.lastSeen?Date.now()-new Date(s.lastSeen).getTime():Infinity;
    if(!state.forcedOffline)state.mode=navigator.onLine&&seen<45000?'Online':'Offline';
    drawScreen();
-   $('deviceStatus').textContent=s.lastSeen&&seen<45000?'Device checked in '+Math.floor(seen/1000)+' seconds ago. Last Telegram alert: '+niceTime(s.taps?.[0])+'.':'Device not checked in recently. Last check-in: '+niceTime(s.lastSeen)+'.';
+   $('deviceStatus').textContent=s.lastSeen&&seen<45000?'Device checked in '+Math.floor(seen/1000)+' seconds ago. Last reply: '+lastReply(s.taps?.[0])+'.':'Device not checked in recently. Last check-in: '+niceTime(s.lastSeen)+'.';
  }catch(e){if(!state.forcedOffline)state.mode=navigator.onLine?'Online':'Offline';$('deviceStatus').textContent=e.message;drawScreen();}
 }
 $('sendButton').onclick=async()=>{try{await api('/api/message',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:$('text').value,art:artValue(),unlockAt:$('unlock').value?new Date($('unlock').value).toISOString():null})});$('unlock').value='';$('text').value='';art=['',''];drawPad();$('out').textContent='Sent. It was added to your message history.';await refresh();}catch(e){$('out').textContent=e.message;}};
@@ -162,6 +173,10 @@ function applyPattern(p){
    if(state.screen==='EYES'){state.mood='HAPPY';state.moodAt=Date.now();}
    beep(720);setTimeout(()=>beep(920,'sine',.13),100);
    $('deviceStatus').textContent='Simulated double tap. The real device sends the Telegram alert.';
+ }else if(p==='LS'||p==='LL'||p==='SL'){
+   if(state.screen==='EYES'){state.mood='HAPPY';state.moodAt=Date.now();}
+   $('deviceStatus').textContent='Simulated reply: “'+REPLIES[{LS:'miss',LL:'call',SL:'busy'}[p]]+'”. The real device sends it to Telegram.';
+ }else if(p==='SLS'){state.screen='DAYS';
  }else if(p==='SSS'&&state.screen==='EYES'){state.mood='ANGRY';state.moodAt=Date.now();beep(240,'sawtooth',.2);}
  else if(p==='S'&&state.screen==='EYES'){state.mood='HAPPY';state.moodAt=Date.now();beep(650);setTimeout(()=>beep(880,'sine',.14),100);}
  else if(p==='S'&&state.screen==='CLOCK'){state.screen='WEATHER';}
@@ -173,7 +188,7 @@ function applyPattern(p){
 }
 function touch(kind){
  state.lastTouchAt=Date.now();
- if(state.screen==='SECRET'){state.screen='EYES';state.sequence='';drawScreen();return;}
+ if(state.screen==='SECRET'||state.screen==='DAYS'){state.screen='EYES';state.sequence='';drawScreen();return;}
  state.sequence+=kind;clearTimeout(state.sequenceTimer);
  state.sequenceTimer=setTimeout(()=>applyPattern(state.sequence),720);
 }

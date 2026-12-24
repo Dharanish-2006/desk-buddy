@@ -7,6 +7,9 @@
 #include <Preferences.h>
 #include <time.h>
 #include "config.h"
+#ifndef ANNIV_YEAR
+#define ANNIV_YEAR 0            // 0 = no days-together count, only countdowns
+#endif
 
 const int PIN_SDA = 5, PIN_SCL = 6, PIN_TOUCH = 4;
 const unsigned long LONG_MS = 600, FACE_MENU_HOLD_MS = 5000, HIDE_HOLD_MS = 5000, GAP_MS = 700;
@@ -15,7 +18,7 @@ const unsigned long WEATHER_EVERY_MS = 10UL * 60 * 1000;
 
 U8G2_SSD1306_128X64_NONAME_F_HW_I2C oled(U8G2_R0, U8X8_PIN_NONE, PIN_SCL, PIN_SDA);
 
-enum Screen { EYES, CLOCK, WEATHER, TIMER, SECRET };
+enum Screen { EYES, CLOCK, WEATHER, TIMER, SECRET, DAYS };
 enum Mood { NORMAL, HAPPY, ANGRY, SAD };
 Screen screen = EYES;
 Mood mood = NORMAL;
@@ -26,7 +29,7 @@ String message = "";
 String art = "";            // 16x16 drawing as hex, 64 characters per frame
 long messageId = 0;
 bool unread = false;
-volatile bool sendTap = false;
+const char* volatile reply = nullptr;   // waiting to be sent to the server
 volatile long readId = 0;
 
 String pattern = "";
@@ -130,9 +133,9 @@ void networkTask(void*) {
   unsigned long lastWeather = 0;
   for (;;) {
     String res;
-    if (sendTap) {
-      String b = "{}";
-      if (request("/api/device/tap", &b, res)) sendTap = false;
+    if (const char* kind = reply) {
+      String b = String("{\"kind\":\"") + kind + "\"}";
+      if (request("/api/device/tap", &b, res) && reply == kind) reply = nullptr;
     }
     if (readId) {
       long id = readId;
@@ -179,8 +182,13 @@ void handlePattern(const String& p) {
     if (unread) { unread = false; readId = messageId; }
     xSemaphoreGive(lock);
   } else if (p == "SS") {
-    sendTap = true;                      // silent "thinking of you"
+    reply = "love";                      // silent "thinking of you"
     if (screen == EYES) setMood(HAPPY);
+  } else if (p == "LS" || p == "LL" || p == "SL") {
+    reply = p == "LS" ? "miss" : p == "LL" ? "call" : "busy";
+    if (screen == EYES) setMood(HAPPY);
+  } else if (p == "SLS") {
+    screen = DAYS;
   } else if (p == "SSS" && screen == EYES) {
     setMood(ANGRY);
   } else if (p == "S") {
@@ -202,9 +210,9 @@ void readTouch() {
   if (down && !wasDown) {
     downAt = now;
     lastTouchAt = now;
-    if (screen == SECRET) { hide(); ignoreRelease = true; }   // any touch hides
+    if (screen == SECRET || screen == DAYS) { hide(); ignoreRelease = true; }   // any touch hides
   }
-  if (down && !ignoreRelease && screen != SECRET && now - downAt >= FACE_MENU_HOLD_MS) {
+  if (down && !ignoreRelease && screen != SECRET && screen != DAYS && now - downAt >= FACE_MENU_HOLD_MS) {
     screen = (screen == EYES) ? CLOCK : EYES;
     screenAt = now;
     if (screen == EYES) setMood(NORMAL);
@@ -367,6 +375,39 @@ void drawSecret(const tm& t, bool synced) {
   xSemaphoreGive(lock);
 }
 
+// Whole days from today to the next month/day (0 = today).
+int daysUntil(const tm& t, int month, int day) {
+  tm from = {}, to = {};
+  from.tm_year = to.tm_year = t.tm_year;
+  from.tm_mon = t.tm_mon; from.tm_mday = t.tm_mday;
+  to.tm_mon = month - 1; to.tm_mday = day;
+  from.tm_hour = to.tm_hour = 12;
+  time_t a = mktime(&from), b = mktime(&to);
+  if (b < a) { to.tm_year++; to.tm_mon = month - 1; to.tm_mday = day; b = mktime(&to); }
+  return (int)((b - a + 43200) / 86400);
+}
+
+void drawDays(const tm& t, bool synced) {
+  oled.setFont(u8g2_font_6x10_tr);
+  if (!synced) { centre("Waiting for time", 36); return; }
+  char line[24];
+  if (ANNIV_YEAR > 0) {
+    tm start = {}, today = {};
+    start.tm_year = ANNIV_YEAR - 1900; start.tm_mon = ANNIV_MONTH - 1; start.tm_mday = ANNIV_DAY;
+    today.tm_year = t.tm_year; today.tm_mon = t.tm_mon; today.tm_mday = t.tm_mday;
+    start.tm_hour = today.tm_hour = 12;
+    long days = (long)((mktime(&today) - mktime(&start)) / 86400);
+    snprintf(line, sizeof line, "%ld days of us", days < 0 ? 0L : days);
+    oled.setFont(u8g2_font_7x14B_tr);
+    centre(line, 20);
+    oled.setFont(u8g2_font_6x10_tr);
+  }
+  snprintf(line, sizeof line, "Anniversary in %dd", daysUntil(t, ANNIV_MONTH, ANNIV_DAY));
+  centre(line, 40);
+  snprintf(line, sizeof line, "Birthday in %dd", daysUntil(t, BDAY_MONTH, BDAY_DAY));
+  centre(line, 54);
+}
+
 void draw() {
   tm t = {};
   bool synced = getLocalTime(&t, 0);
@@ -390,6 +431,7 @@ void draw() {
   }
   if (reminding && now - remindAt > REMIND_MS) reminding = false;
   if (screen == SECRET && now - secretAt > REVEAL_MS) hide();
+  if (screen == DAYS && now - screenAt >= 10000) hide();
   if (screen == EYES) {
     if ((mood == HAPPY || mood == ANGRY) && now - moodAt >= 5000) setMood(NORMAL);
     else if (mood == SAD && now - moodAt >= 20000) setMood(NORMAL);
@@ -403,6 +445,7 @@ void draw() {
     oled.setFont(u8g2_font_5x8_tr);
     centre("your little companion", 53);
   } else if (screen == SECRET) drawSecret(t, synced);
+  else if (screen == DAYS) drawDays(t, synced);
   else if (reminding) {
     oled.setFont(u8g2_font_7x14B_tr);
     centre(remindText, 36);

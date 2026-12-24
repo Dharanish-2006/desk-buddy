@@ -99,6 +99,8 @@ async function initStorage() {
   console.log('Using Postgres storage.');
 }
 
+const REPLIES = { love: 'thinking of you', miss: 'miss you', call: 'call me when you can', busy: 'busy right now, later' };
+
 // Optional phone alert. A failure here never affects the bot.
 const alertPhone = async (text) => {
   if (!TELEGRAM_BOT_TOKEN || !TELEGRAM_CHAT_ID) return;
@@ -198,9 +200,10 @@ const server = http.createServer(async (req, res) => {
         return send(res, 200, { ok: true });
       }
       case 'POST /api/device/tap':
-        db.taps = [new Date().toISOString(), ...db.taps].slice(0, 10);
+        const kind = Object.hasOwn(REPLIES, body.kind) ? body.kind : 'love';
+        db.taps = [{ at: new Date().toISOString(), kind }, ...db.taps].slice(0, 10);
         await persistState();
-        alertPhone('Desk Buddy: thinking of you');
+        alertPhone(`Desk Buddy: ${REPLIES[kind]}`);
         return send(res, 200, { ok: true });
       default:
         return send(res, 404, { error: 'not found' });
