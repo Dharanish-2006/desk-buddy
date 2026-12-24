@@ -13,3 +13,6 @@
 #define SECRET_PATTERN "SSL"
 
 #define WATER_EVERY_MIN 45
+
+// Uncomment only when running in the Wokwi simulator (skips the Wi-Fi setup hotspot).
+// #define WOKWI_SIM

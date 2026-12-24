@@ -63,6 +63,15 @@ The bot must already have been started in Telegram. A failed Telegram request do
 4. Select **ESP32C3 Dev Module**, enable **USB CDC On Boot**, then upload.
 5. If upload fails, hold BOOT while plugging the board in and retry.
 
+## Try it without hardware (Wokwi)
+
+1. Open wokwi.com and start a new **ESP32-C3** Arduino project.
+2. Copy in `desk_buddy.ino`, `diagram.json` and `libraries.txt` from `firmware/desk_buddy/`, then add `config.h` made from `config.example.h`.
+3. In that `config.h`, uncomment `#define WOKWI_SIM`.
+4. Press play. The green button (or the **T** key) is the touch sensor.
+
+Wokwi projects can be public. Don't paste your real `DEVICE_KEY` into one; with the placeholder key the face, clock, weather and timer still work, but notes don't sync.
+
 ## 4. Wi‑Fi setup
 
 If Desk Buddy does not connect to its saved Wi‑Fi, it opens the **DeskBuddy-Setup** hotspot. Its unique 12-character password is shown on the OLED:

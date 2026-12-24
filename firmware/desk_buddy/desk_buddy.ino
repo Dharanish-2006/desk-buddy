@@ -403,7 +403,7 @@ void draw() {
 }
 
 void setup() {
-  pinMode(PIN_TOUCH, INPUT);
+  pinMode(PIN_TOUCH, INPUT_PULLDOWN);   // pulldown lets a plain button stand in for the TTP223
   preferences.begin("desk-buddy", false);
   weatherCity = preferences.getString("city", "Chennai");
   setupPassword = preferences.getString("setupPass", "");
@@ -420,6 +420,9 @@ void setup() {
   centre("saved Wi-Fi", 45);
   oled.sendBuffer();
 
+#ifdef WOKWI_SIM
+  WiFi.begin("Wokwi-GUEST", "", 6);   // the simulator cannot open the setup hotspot
+#else
   WiFiManager wm;
   wm.setConfigPortalTimeout(180);
   wm.setConnectTimeout(20);
@@ -475,6 +478,8 @@ document.addEventListener('DOMContentLoaded',function(){
     weatherCity = WEATHER_CITIES[weatherCityIndex(cityParam.getValue())].name;
     preferences.putString("city", weatherCity);
   }
+
+#endif
 
   configTime(19800, 0, "pool.ntp.org", "time.google.com");   // IST
   lock = xSemaphoreCreateMutex();
