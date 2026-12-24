@@ -31,6 +31,8 @@ The case is about 41 × 41 × 36 mm and has not been test printed. Measure your 
 | TTP223 VCC / GND | 3V3 / GND |
 | TTP223 I/O | GPIO 4 |
 
+The website has three tabs: **Write** (send and see notes), **Preview** (simulator) and **Build** (setup, case, wiring, firmware).
+
 ## 1. Run the website and server
 
 For local development:
