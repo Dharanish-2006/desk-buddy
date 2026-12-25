@@ -45,10 +45,11 @@ input,button{display:block;width:100%;font:inherit;padding:10px;margin-top:5px;b
 const $ = (id) => document.getElementById(id);
 const store = { get: (k) => { try { return localStorage.getItem(k) || ''; } catch { return ''; } },
   set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
+let turn = 0; // changes on every hide or touch, so a slow load cannot show a note late
 let inbox = null, open = false, hideTimer, seq = '', seqTimer, downAt = 0, longTimer, ignore = false;
 
 const api = async (path, body) => {
-  const r = await fetch('/api/device/' + path, { method: body ? 'POST' : 'GET', headers: { 'x-key': store.get('pocket-key') }, body: body && JSON.stringify(body) });
+  const r = await fetch('/api/device/' + path, { method: body ? 'POST' : 'GET', headers: { 'x-key': store.get('pocket-key'), 'x-client': 'phone' }, body: body && JSON.stringify(body) });
   if (!r.ok) throw new Error(r.status);
   return r.json();
 };
@@ -71,7 +72,7 @@ function paint(hex) {
   }
 }
 function hide() {
-  open = false; clearTimeout(hideTimer);
+  open = false; turn++; clearTimeout(hideTimer);
   $('clock').hidden = false; $('art').hidden = $('note').hidden = true; $('note').textContent = ''; dot();
 }
 function show(text, art) {
@@ -83,10 +84,13 @@ function show(text, art) {
 }
 async function sync() {
   if (!store.get('pocket-key') || document.hidden) return;
-  try { inbox = await api('inbox'); if (!open) dot(); } catch {}
+  try { inbox = await api('inbox'); if (!open) dot(); return 'ok'; } catch (e) { return e.message; }
 }
 async function reveal() {
-  await sync();
+  const mine = turn;
+  const result = await sync();
+  if (mine !== turn || document.hidden) return;
+  if (result === '401') return mark('✕ wrong key', 4000);
   if (!inbox?.id) return show('♥', '');
   show(inbox.text ? '♥ ' + inbox.text : '', inbox.art);
   if (inbox.unread) { inbox.unread = false; api('read', { id: inbox.id }).catch(() => { inbox.unread = true; }); }
@@ -108,7 +112,7 @@ function run(p) {
 const face = $('face');
 face.addEventListener('pointerdown', (e) => {
   if (!e.isPrimary) return;
-  downAt = Date.now(); ignore = false; clearTimeout(seqTimer);
+  downAt = Date.now(); ignore = false; turn++; clearTimeout(seqTimer);
   if (open) { hide(); seq = ''; ignore = true; return; }
   longTimer = setTimeout(() => {
     ignore = true; seq = '';
@@ -125,7 +129,8 @@ face.addEventListener('pointerup', (e) => {
 face.addEventListener('pointercancel', () => { clearTimeout(longTimer); seq = ''; });
 face.addEventListener('contextmenu', (e) => e.preventDefault());
 $('setup').addEventListener('close', () => {
-  store.set('pocket-key', $('key').value.trim()); store.set('pocket-since', $('since').value); sync();
+  store.set('pocket-key', $('key').value.trim()); store.set('pocket-since', $('since').value);
+  sync().then((r) => { if (r) mark(r === 'ok' ? '✓' : r === '401' ? '✕ wrong key' : '✕ offline', 3000); });
 });
 // Leaving the app hides the note at once.
 document.addEventListener('visibilitychange', () => { if (document.hidden) { hide(); seq = ''; } else sync(); });

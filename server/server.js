@@ -51,6 +51,8 @@ let pool;
 if (DATABASE_URL) {
   const { Pool } = require('pg');
   pool = new Pool({ connectionString: DATABASE_URL, max: 4, idleTimeoutMillis: 30000, connectionTimeoutMillis: 10000 });
+  // Neon drops idle connections; without this handler that would crash the server.
+  pool.on('error', (e) => console.error('Database connection dropped:', e.message));
 }
 
 const save = () => fs.writeFileSync(FILE, JSON.stringify(db));
@@ -149,16 +151,19 @@ const insertMessage = async (message) => {
   );
   return Number(result.rows[0].id);
 };
-// Opening a note also clears the older ones it replaced, but never a still-locked one.
+// Only the note that was actually shown counts as opened.
 const markRead = async (item) => {
-  const readAt = new Date().toISOString();
-  const done = visible().filter((m) => !m.read && shownAt(m) <= shownAt(item));
-  if (!done.length) return;
-  for (const m of done) Object.assign(m, { read: true, readAt: m === item ? readAt : null });
+  if (item.read) return;
+  Object.assign(item, { read: true, readAt: new Date().toISOString() });
   if (!pool) return save();
-  await pool.query('UPDATE desk_buddy_messages SET is_read = TRUE, read_at = CASE WHEN id = $2 THEN $3::timestamptz ELSE read_at END WHERE id = ANY($1::bigint[])',
-    [done.map((m) => m.id), item.id, readAt]);
+  await pool.query('UPDATE desk_buddy_messages SET is_read = TRUE, read_at = $2 WHERE id = $1', [item.id, item.readAt]);
 };
+
+// The OLED font is ASCII only, so swap what phone keyboards add for plain characters.
+const plainText = (value) => String(value || '')
+  .replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').replace(/[\u2013\u2014]/g, '-')
+  .normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+  .replace(/\s+/g, ' ').trim();
 
 const server = http.createServer(async (req, res) => {
   try {
@@ -178,7 +183,8 @@ const server = http.createServer(async (req, res) => {
 
     switch (route) {
       case 'POST /api/message': {
-        const text = String(body.text || '').replace(/[^\x20-\x7e]/g, '').trim();
+        const text = plainText(body.text);
+        if (/[^\x20-\x7e]/.test(text)) return send(res, 400, { error: 'Emoji and non-English letters cannot show on the screen. Remove them, or add a drawing instead.' });
         const art = String(body.art || '');
         // 16x16 one-bit drawing: 64 hex characters per frame, up to 2 frames.
         if (art && !/^(?:[0-9a-f]{64}){1,2}$/.test(art)) return send(res, 400, { error: 'invalid drawing' });
@@ -201,11 +207,13 @@ const server = http.createServer(async (req, res) => {
         return send(res, 200, { text, unread, messages: db.messages, taps: db.taps, lastSeen: db.lastSeen });
       }
       case 'GET /api/device/inbox':
-        db.lastSeen = new Date().toISOString();
-        await persistState();
+        // The phone version polls too; only the real device counts as checked in.
+        if (req.headers['x-client'] !== 'phone') {
+          db.lastSeen = new Date().toISOString();
+          await persistState();
+        }
         return send(res, 200, inbox());
-      case 'POST /api/device/read':
-      case 'POST /api/simulation/read': {
+      case 'POST /api/device/read': {
         const item = visible().find((m) => m.id === Number(body.id));
         if (item) await markRead(item);
         return send(res, 200, { ok: true });

@@ -192,7 +192,7 @@ function drawScreen(){
  if(state.screen==='BOOT'&&now>=state.bootUntil)state.screen='EYES';
  if((state.screen==='CLOCK'||state.screen==='WEATHER')&&now-state.screenAt>=10000){state.screen='EYES';state.mood='NORMAL';}
  if((state.mood==='HAPPY'||state.mood==='ANGRY')&&now-state.moodAt>=5000)state.mood='NORMAL';
- if(state.mood==='SAD'&&now-state.moodAt>=20000)state.mood='NORMAL';
+ if(state.mood==='SAD'&&now-state.moodAt>=20000){state.mood='NORMAL';state.lastTouchAt=now;}
  if(state.screen==='EYES'&&state.mood==='NORMAL'&&now-state.lastTouchAt>=60000){state.mood='SAD';state.moodAt=now;}
  $('moodValue').textContent=state.mood[0]+state.mood.slice(1).toLowerCase();
  $('screenValue').textContent=state.screen;
@@ -276,8 +276,8 @@ function applyPattern(p){
  if(p==='SSL'){
    state.screen='SECRET';state.revealAt=Date.now();drawScreen();
    const newest=newestNote();
-   if(newest&&!newest.read&&newest.id>0)api('/api/simulation/read',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:newest.id})}).then(refresh).catch(e=>$('deviceStatus').textContent='Simulator preview: '+e.message);
-   else if(newest){newest.read=true;renderHistory();}
+   // Previewing must never mark a real note as seen; only the sample note changes.
+   if(newest&&newest.id<0){newest.read=true;renderHistory();}
  }else if(p==='SS'){
    if(state.screen==='EYES'){state.mood='HAPPY';state.moodAt=Date.now();}
    beep(720);setTimeout(()=>beep(920,'sine',.13),100);

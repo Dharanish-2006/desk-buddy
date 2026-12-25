@@ -76,7 +76,7 @@ Wokwi projects can be public. Don't paste your real `DEVICE_KEY` into one; with 
 
 ## 4. Wi‑Fi setup
 
-If Desk Buddy does not connect to its saved Wi‑Fi, it opens the **DeskBuddy-Setup** hotspot. Its unique 12-character password is shown on the OLED:
+On first use, Desk Buddy opens the **DeskBuddy-Setup** hotspot. Later, if the saved Wi‑Fi is not available, it shows **NO WI-FI** for 8 seconds: touch it then to open setup again, or wait and it carries on offline. Its unique 12-character password is shown on the OLED:
 
 - Password: read the code from the device OLED
 - Setup page: `192.168.4.1`
@@ -124,7 +124,7 @@ The eyes and touch interactions keep working without internet. The clock keeps i
 
 ## 7. Private notes
 
-Messages sent from the site stay in the Neon history with their opened status. The OLED shows the newest note after the hidden touch pattern, displays a heart for three seconds, and hides the note after 15 seconds. Touching the sensor hides it sooner. The screen gives a tiny dot when there is an unread note.
+Messages sent from the site stay in the Neon history with their opened status. The OLED shows the newest note after the hidden touch pattern, displays a heart for three seconds, and hides the note after 15 seconds. Touching the sensor hides it sooner. Long notes turn to a second page. Previewing in the website simulator does not mark a note as seen. The screen is English only, so emoji are rejected (use a drawing). The screen gives a tiny dot when there is an unread note.
 
 ## Before gifting
 

@@ -29,7 +29,9 @@ String message = "";
 String art = "";            // 16x16 drawing as hex, 64 characters per frame
 long messageId = 0;
 bool unread = false;
-const char* volatile reply = nullptr;   // waiting to be sent to the server
+struct Reply { const char* kind; unsigned long at; };
+QueueHandle_t replies;                  // waiting to be sent to the server
+const unsigned long REPLY_STALE_MS = 5UL * 60 * 1000;   // too old to still mean anything
 volatile long readId = 0;
 
 String pattern = "";
@@ -133,9 +135,10 @@ void networkTask(void*) {
   unsigned long lastWeather = 0;
   for (;;) {
     String res;
-    if (const char* kind = reply) {
-      String b = String("{\"kind\":\"") + kind + "\"}";
-      if (request("/api/device/tap", &b, res) && reply == kind) reply = nullptr;
+    Reply next;
+    if (xQueuePeek(replies, &next, 0) == pdTRUE) {
+      String b = String("{\"kind\":\"") + next.kind + "\"}";
+      if (millis() - next.at > REPLY_STALE_MS || request("/api/device/tap", &b, res)) xQueueReceive(replies, &next, 0);
     }
     if (readId) {
       long id = readId;
@@ -174,6 +177,11 @@ void setMood(Mood next) {
 
 void hide() { screen = EYES; screenAt = millis(); pattern = ""; }
 
+void queueReply(const char* kind) {
+  Reply r = { kind, millis() };
+  xQueueSend(replies, &r, 0);            // drops the tap only if 4 are already waiting
+}
+
 void handlePattern(const String& p) {
   if (reminding) { reminding = false; return; }
   if (p == SECRET_PATTERN) {
@@ -184,10 +192,10 @@ void handlePattern(const String& p) {
     if (unread) { unread = false; readId = messageId; }
     xSemaphoreGive(lock);
   } else if (p == "SS") {
-    reply = "love";                      // silent "thinking of you"
+    queueReply("love");                  // silent "thinking of you"
     if (screen == EYES) setMood(HAPPY);
   } else if (p == "LS" || p == "LL" || p == "SL") {
-    reply = p == "LS" ? "miss" : p == "LL" ? "call" : "busy";
+    queueReply(p == "LS" ? "miss" : p == "LL" ? "call" : "busy");
     if (screen == EYES) setMood(HAPPY);
   } else if (p == "SLS") {
     screen = DAYS;
@@ -299,35 +307,45 @@ void drawWeather() {
     centre("No internet connection", 53);
     return;
   }
-  if (!weatherReady) {
+  xSemaphoreTake(lock, portMAX_DELAY);   // the network task writes these
+  bool ready = weatherReady;
+  float t = temperature, h = humidity, w = windSpeed;
+  String sky = weatherText;
+  xSemaphoreGive(lock);
+  if (!ready) {
     centre("Loading forecast...", 34);
     return;
   }
   char temp[16], humid[24], wind[24];
-  snprintf(temp, sizeof(temp), "%.1f C", temperature);
-  snprintf(humid, sizeof(humid), "Humidity %.0f%%", humidity);
-  snprintf(wind, sizeof(wind), "Wind %.0f km/h", windSpeed);
+  snprintf(temp, sizeof(temp), "%.1f C", t);
+  snprintf(humid, sizeof(humid), "Humidity %.0f%%", h);
+  snprintf(wind, sizeof(wind), "Wind %.0f km/h", w);
   oled.setFont(u8g2_font_7x14B_tr);
   centre(temp, 30);
   oled.setFont(u8g2_font_6x10_tr);
-  centre(weatherText.c_str(), 44);
+  centre(sky.c_str(), 44);
   oled.setFont(u8g2_font_5x8_tr);
   centre(humid, 54);
   centre(wind, 63);
 }
 
-void wrapped(const String& text) {       // ASCII text, 21 characters a line
-  String rest = text;
-  for (int line = 0; line < 4 && rest.length(); line++) {
+// ASCII text, 21 characters a line, 4 lines a page. Longer notes turn the page every 4 seconds.
+void wrapped(const String& text, unsigned long elapsed) {
+  String rest = text, lines[12];
+  int count = 0;
+  while (count < 12 && rest.length()) {
     int cut = rest.length();
     if (cut > 21) {
       cut = rest.lastIndexOf(' ', 21);
       if (cut <= 0) cut = 21;
     }
-    oled.drawStr(0, 26 + line * 12, rest.substring(0, cut).c_str());
+    lines[count++] = rest.substring(0, cut);
     rest = rest.substring(cut);
     rest.trim();
   }
+  int pages = (count + 3) / 4;
+  int first = pages > 1 ? (int)((elapsed / 4000) % pages) * 4 : 0;
+  for (int i = 0; i < 4 && first + i < count; i++) oled.drawStr(0, 26 + i * 12, lines[first + i].c_str());
 }
 
 // Draws the current frame scaled 3x (48x48) in the middle of the screen.
@@ -372,7 +390,7 @@ void drawSecret(const tm& t, bool synced) {
     drawArt();                       // drawing first, then the words
   } else {
     heart(64, 4, 3 + beat);
-    wrapped(message.length() ? message : String("Missing you"));
+    wrapped(message.length() ? message : String("Missing you"), shown - (art.length() ? 7000 : 3000));
   }
   xSemaphoreGive(lock);
 }
@@ -436,7 +454,7 @@ void draw() {
   if (screen == DAYS && now - screenAt >= 10000) hide();
   if (screen == EYES) {
     if ((mood == HAPPY || mood == ANGRY) && now - moodAt >= 5000) setMood(NORMAL);
-    else if (mood == SAD && now - moodAt >= 20000) setMood(NORMAL);
+    else if (mood == SAD && now - moodAt >= 20000) { setMood(NORMAL); lastTouchAt = now; }
     else if (mood == NORMAL && now - lastTouchAt >= 60000) setMood(SAD);
   }
 
@@ -536,7 +554,27 @@ document.addEventListener('DOMContentLoaded',function(){
     centre("Open 192.168.4.1", 60);
     oled.sendBuffer();
   });
-  wm.autoConnect("DeskBuddy-Setup", setupPassword.c_str());
+  if (!wm.getWiFiIsSaved()) {
+    wm.autoConnect("DeskBuddy-Setup", setupPassword.c_str());
+  } else {
+    // A known network that is down must not hold the bot on the setup screen.
+    wm.setEnableConfigPortal(false);
+    if (!wm.autoConnect()) {
+      oled.clearBuffer();
+      oled.setFont(u8g2_font_6x10_tr);
+      centre("NO WI-FI", 28);
+      centre("touch for setup", 45);
+      oled.sendBuffer();
+      bool wantSetup = false;
+      for (unsigned long from = millis(); !wantSetup && millis() - from < 8000; delay(20))
+        wantSetup = digitalRead(PIN_TOUCH) == HIGH;
+      if (wantSetup) {
+        wm.setEnableConfigPortal(true);
+        wm.startConfigPortal("DeskBuddy-Setup", setupPassword.c_str());
+      }
+      if (WiFi.status() != WL_CONNECTED) WiFi.begin();   // keep trying the saved network
+    }
+  }
   if (cityParam.getValue()[0]) {
     weatherCity = WEATHER_CITIES[weatherCityIndex(cityParam.getValue())].name;
     preferences.putString("city", weatherCity);
@@ -546,6 +584,7 @@ document.addEventListener('DOMContentLoaded',function(){
 
   configTime(19800, 0, "pool.ntp.org", "time.google.com");   // IST
   lock = xSemaphoreCreateMutex();
+  replies = xQueueCreate(4, sizeof(Reply));
   xTaskCreate(networkTask, "net", 8192, nullptr, 1, nullptr);
   lastTouchAt = millis();
   startupUntil = millis() + 3000;
