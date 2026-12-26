@@ -51,6 +51,7 @@ details>summary{cursor:pointer;list-style:none}details>summary::-webkit-details-
 .side-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:8px}
 .history{max-height:640px;overflow:auto;padding-right:4px}
 .message{padding:16px 0;border-bottom:1px solid var(--line)}.message p{white-space:pre-wrap;overflow-wrap:anywhere;font-size:1.08rem;margin-top:6px}
+.message .actions{display:flex;gap:8px;margin-top:10px}.message .actions button{min-height:44px;padding:0 16px;font-size:.85rem}
 .badge{font-size:.82rem;font-weight:500;color:var(--accent)}.message .hint{font-size:.82rem}
 .empty{padding:36px 0;color:var(--muted);border-block:1px solid var(--line);text-align:center}
 .device{max-width:440px;margin:0 auto;padding:22px 22px 14px;border-radius:40px;background:var(--raise);border:1px solid var(--line);box-shadow:inset 0 1px 0 oklch(100% 0 0/.08),0 30px 60px -30px oklch(10% .02 20/.7)}
@@ -109,7 +110,7 @@ footer{border-top:1px solid var(--line);padding:22px 0 30px;color:var(--muted);f
 <canvas id="artPreview" class="art hidden" width="16" height="16" aria-label="Drawing preview"></canvas></div>
 <div class="field"><label class="label" for="unlock">Unlock later <span>optional, your local time</span></label><input id="unlock" type="datetime-local"></div>
 <div class="field"><label class="label" for="key">Sender key <span>saved in this browser</span></label><div class="keyrow"><input id="key" type="password" placeholder="Your sender key" autocomplete="current-password"><button id="forget" type="button">Forget</button></div></div>
-<button id="sendButton" class="primary send" type="button">Send note</button><p id="out" class="status" aria-live="polite"></p>
+<button id="sendButton" class="primary send" type="button">Send note</button><button id="cancelEdit" class="send hidden" type="button">Cancel edit</button><p id="out" class="status" aria-live="polite"></p>
 </div>
 <div id="messages"><div class="side-head"><h2>Sent notes</h2><button id="refresh" class="quiet" type="button">Sync</button></div>
 <p id="deviceStatus" class="status" aria-live="polite"></p>
@@ -229,7 +230,7 @@ function drawScreen(){
 function renderHistory(){
  const box=$('history');
  if(!state.messages.length){box.innerHTML='<div class="empty">No notes yet. Your first one will appear here.</div>';return;}
- box.innerHTML=[...state.messages].reverse().map(m=>'<article class="message"><span class="badge">'+escapeHtml(noteStatus(m))+'</span><span class="hint"> · '+escapeHtml(niceTime(m.createdAt))+'</span><p>'+escapeHtml(m.text)+'</p>'+artTag(m)+'</article>').join('');
+ box.innerHTML=[...state.messages].reverse().map(m=>'<article class="message"><span class="badge">'+escapeHtml(noteStatus(m))+'</span><span class="hint"> · '+escapeHtml(niceTime(m.createdAt))+'</span><p>'+escapeHtml(m.text)+'</p>'+artTag(m)+(!m.read&&m.id>0?'<div class="actions"><button type="button" data-edit="'+m.id+'">Edit</button><button type="button" data-delete="'+m.id+'">Delete</button></div>':'')+'</article>').join('');
 }
 // ---------- pixel art: 16x16, one bit per pixel, 64 hex characters per frame ----------
 const toHex=rows=>rows.map(r=>parseInt(r.padEnd(16,'.').replace(/[^.]/g,'1').replace(/\./g,'0'),2).toString(16).padStart(4,'0')).join('');
@@ -268,7 +269,37 @@ async function refresh(){
    $('deviceStatus').textContent=s.lastSeen&&seen<45000?'Device checked in '+Math.floor(seen/1000)+' seconds ago. Last reply: '+lastReply(s.taps?.[0])+'.':'Device not checked in recently. Last check-in: '+niceTime(s.lastSeen)+'.';
  }catch(e){if(!state.forcedOffline)state.mode=navigator.onLine?'Online':'Offline';$('deviceStatus').textContent=e.message;drawScreen();}
 }
-$('sendButton').onclick=async()=>{const btn=$('sendButton'),out=$('out');btn.disabled=true;btn.textContent='Sending';out.className='status';out.textContent='';try{await api('/api/message',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:$('text').value,art:artValue(),unlockAt:$('unlock').value?new Date($('unlock').value).toISOString():null})});state.sampleMode=false;$('unlock').value='';$('text').value='';art=['',''];drawPad();out.className='status ok';out.textContent='Sent.';$('count').textContent='0 / 80';await refresh();}catch(e){out.className='status bad';out.textContent=e.message;}finally{btn.disabled=false;btn.textContent='Send note';}};
+// ---------- send, edit and delete (only notes she has not opened) ----------
+let editing=null;
+const postJson=(url,body)=>api(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+const localInput=t=>new Date(Date.parse(t)-new Date(t).getTimezoneOffset()*60000).toISOString().slice(0,16);
+function setComposer(m){
+ editing=m?m.id:null;
+ $('text').value=m?m.text:'';$('unlock').value=m&&locked(m)?localInput(m.unlockAt):'';
+ art=m&&m.art?[m.art.slice(0,64),m.art.slice(64)]:['',''];frame=0;$('frameBtn').textContent='Editing frame 1';drawPad();
+ $('count').textContent=$('text').value.length+' / 80';
+ $('sendButton').textContent=m?'Save changes':'Send note';$('cancelEdit').classList.toggle('hidden',!m);
+}
+function say(text,kind){$('out').className='status '+kind;$('out').textContent=text;}
+$('cancelEdit').onclick=()=>{setComposer(null);say('','');};
+$('history').onclick=async e=>{
+ const btn=e.target.closest('button');if(!btn)return;
+ const id=Number(btn.dataset.edit||btn.dataset.delete),m=state.messages.find(x=>x.id===id);if(!m)return;
+ if(btn.dataset.edit){setComposer(m);say('Editing a note she has not opened.','');$('text').focus();$('text').scrollIntoView({block:'center'});return;}
+ if(!confirm('Delete this note? She has not opened it.'))return;
+ try{await postJson('/api/message/delete',{id});if(editing===id)setComposer(null);say('Deleted.','ok');}catch(err){say(err.message,'bad');}
+ await refresh();
+};
+$('sendButton').onclick=async()=>{const btn=$('sendButton');btn.disabled=true;btn.textContent='Sending';say('','');
+ try{
+  await postJson('/api/message',{text:$('text').value,art:artValue(),unlockAt:$('unlock').value?new Date($('unlock').value).toISOString():null,replaces:editing});
+  const edited=editing;state.sampleMode=false;setComposer(null);say(edited?'Saved.':'Sent.','ok');await refresh();
+ }catch(e){
+  // The note was opened or removed meanwhile: keep the words, send them as a new note next time.
+  if(editing&&/already opened|no longer exists/.test(e.message)){editing=null;$('cancelEdit').classList.add('hidden');say(e.message+'. Press send to post this as a new note.','bad');await refresh();}
+  else say(e.message,'bad');
+ }finally{btn.disabled=false;btn.textContent=editing?'Save changes':'Send note';}
+};
 $('refresh').onclick=()=>{state.sampleMode=false;refresh();};
 $('demo').onclick=()=>{state.sampleMode=true;state.messages=[{id:-1,text:'I hope this makes you smile today.',createdAt:new Date().toISOString(),read:false}];renderHistory();drawScreen();$('deviceStatus').textContent='Sample mode: this note stays in the simulator and is not sent to the server.';};
 function applyPattern(p){

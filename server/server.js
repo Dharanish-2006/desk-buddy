@@ -4,7 +4,8 @@ const path = require('path');
 const crypto = require('crypto');
 
 // Load server/.env if it exists. Variables already set by the host take priority.
-try {
+// Tests set SKIP_ENV_FILE so they can never touch the real database or Telegram.
+if (!process.env.SKIP_ENV_FILE) try {
   for (const line of fs.readFileSync(path.join(__dirname, '.env'), 'utf8').split(/\r?\n/)) {
     const m = line.match(/^\s*([A-Z_]+)\s*=\s*(.*?)\s*$/);
     if (m && !process.env[m[1]]) process.env[m[1]] = m[2].replace(/^(["'])(.*)\1$/, '$2');
@@ -96,7 +97,11 @@ async function initStorage() {
     }
     console.log(`Imported ${db.messages.length} existing message(s) into Postgres.`);
   }
-  await pool.query("SELECT setval('desk_buddy_message_id_seq', COALESCE(MAX(id), 0) + 1, false) FROM desk_buddy_messages");
+  // Never go backwards: the device ignores a new note that reuses the id of a deleted one.
+  await pool.query(`SELECT setval('desk_buddy_message_id_seq', GREATEST(
+    (SELECT COALESCE(MAX(id), 0) + 1 FROM desk_buddy_messages),
+    (SELECT last_value + CASE WHEN is_called THEN 1 ELSE 0 END FROM desk_buddy_message_id_seq)
+  ), false)`);
   await pool.query(
     `INSERT INTO desk_buddy_state (id, last_seen, taps) VALUES (1, $1, $2::jsonb) ON CONFLICT (id) DO NOTHING`,
     [db.lastSeen, JSON.stringify(db.taps)],
@@ -143,11 +148,13 @@ const readBody = (req) => new Promise((resolve) => {
   req.on('data', (c) => { raw += c; if (raw.length > 2000) req.destroy(); });
   req.on('end', () => { try { resolve(JSON.parse(raw || '{}') || {}); } catch { resolve({}); } });
 });
-const insertMessage = async (message) => {
+// An edit is a new note that removes the old one: the device only reloads when the id changes.
+const insertMessage = async (message, replacedId = null) => {
   if (!pool) return nextLocalMessageId++;
   const result = await pool.query(
-    'INSERT INTO desk_buddy_messages (text, created_at, is_read, art, unlock_at) VALUES ($1, $2, FALSE, $3, $4) RETURNING id',
-    [message.text, message.createdAt, message.art, message.unlockAt],
+    `WITH removed AS (DELETE FROM desk_buddy_messages WHERE id = $5)
+     INSERT INTO desk_buddy_messages (text, created_at, is_read, art, unlock_at) VALUES ($1, $2, FALSE, $3, $4) RETURNING id`,
+    [message.text, message.createdAt, message.art, message.unlockAt, replacedId],
   );
   return Number(result.rows[0].id);
 };
@@ -196,11 +203,40 @@ const server = http.createServer(async (req, res) => {
           unlockAt = new Date(when).toISOString();
         }
         const message = { id: 0, text, art, createdAt: new Date().toISOString(), read: false, unlockAt, readAt: null };
-        message.id = await insertMessage(message);
+        let old = null;
+        if (body.replaces) {
+          old = db.messages.find((m) => m.id === Number(body.replaces));
+          if (!old) return send(res, 404, { error: 'That note no longer exists' });
+          if (old.read) return send(res, 409, { error: 'She already opened that note' });
+          // A note she could already get keeps its place among the others.
+          if (!unlockAt && visible().includes(old)) Object.assign(message, { createdAt: old.createdAt, unlockAt: old.unlockAt || null });
+          db.messages.splice(db.messages.indexOf(old), 1);
+        }
+        try {
+          message.id = await insertMessage(message, old?.id);
+        } catch (e) {
+          if (old) db.messages.push(old);
+          throw e;
+        }
         db.messages.push(message);
         db.messages.sort((a, b) => a.id - b.id);
         if (!pool) save();
         return send(res, 200, { ok: true, id: message.id });
+      }
+      case 'POST /api/message/delete': {
+        const item = db.messages.find((m) => m.id === Number(body.id));
+        if (!item) return send(res, 404, { error: 'That note no longer exists' });
+        if (item.read) return send(res, 409, { error: 'She already opened that note' });
+        db.messages.splice(db.messages.indexOf(item), 1);
+        try {
+          if (pool) await pool.query('DELETE FROM desk_buddy_messages WHERE id = $1', [item.id]);
+          else save();
+        } catch (e) {
+          db.messages.push(item);
+          db.messages.sort((a, b) => a.id - b.id);
+          throw e;
+        }
+        return send(res, 200, { ok: true });
       }
       case 'GET /api/status': {
         const { text, unread } = inbox();

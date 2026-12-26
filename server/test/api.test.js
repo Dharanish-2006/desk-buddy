@@ -1,0 +1,98 @@
+const { test, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const { startServer, SENDER, DEVICE } = require('./helpers');
+
+let s;
+before(async () => { s = await startServer(); });
+after(async () => { await s.stop(); });
+
+const post = async (text, extra = {}) => (await s.sender('/api/message', { text, ...extra })).id;
+const inbox = () => s.device('/api/device/inbox');
+const tomorrow = () => new Date(Date.now() + 86400000).toISOString();
+
+test('keys are checked and not interchangeable', async () => {
+  assert.equal((await s.call('/api/status', DEVICE)).status, 401);
+  assert.equal((await s.call('/api/device/inbox', SENDER)).status, 401);
+  assert.equal((await s.call('/api/message/delete', DEVICE, { id: 1 })).status, 401);
+});
+
+test('phone polls do not count as the device checking in', async () => {
+  await s.device('/api/device/inbox', undefined, { 'x-client': 'phone' });
+  assert.equal((await s.sender('/api/status')).lastSeen, null);
+  await inbox();
+  assert.ok((await s.sender('/api/status')).lastSeen);
+});
+
+test('phone keyboard punctuation is kept and emoji are refused', async () => {
+  const id = await post('I\u2019m yours \u2013 \u201ccaf\u00e9\u201d\u2026');
+  assert.equal((await s.note(id)).text, 'I\'m yours - "cafe"...');
+  assert.equal((await s.sender('/api/message', { text: 'hi \ud83d\ude18' })).status, 400);
+});
+
+test('only the opened note is marked opened', async () => {
+  const older = await post('older');
+  const newer = await post('newer');
+  await s.device('/api/device/read', { id: newer });
+  assert.equal((await s.note(older)).read, false);
+  assert.ok((await s.note(newer)).readAt);
+  assert.equal((await inbox()).unread, false);
+});
+
+test('a scheduled note stays hidden until its time', async () => {
+  const before = (await inbox()).id;
+  const id = await post('later', { unlockAt: tomorrow() });
+  assert.equal((await inbox()).id, before);
+  await s.device('/api/device/read', { id });
+  assert.equal((await s.note(id)).read, false);
+});
+
+test('deleting an unopened note removes it from the device', async () => {
+  const keep = await post('keep');
+  const oops = await post('oops');
+  assert.equal((await s.sender('/api/message/delete', { id: oops })).status, 200);
+  assert.equal(await s.note(oops), undefined);
+  assert.equal((await inbox()).id, keep);
+  assert.equal((await s.sender('/api/message/delete', { id: oops })).status, 404);
+});
+
+test('an opened note cannot be deleted or edited', async () => {
+  const id = await post('read me');
+  await s.device('/api/device/read', { id });
+  assert.equal((await s.sender('/api/message/delete', { id })).status, 409);
+  assert.equal((await s.sender('/api/message', { text: 'changed', replaces: id })).status, 409);
+  assert.equal((await s.note(id)).text, 'read me');
+});
+
+test('an edit reaches the device under a new id and keeps its place', async () => {
+  const first = await post('tpyo');
+  const second = await post('second');
+  const fixed = await post('typo', { replaces: first });
+  assert.notEqual(fixed, first);
+  assert.equal(await s.note(first), undefined);
+  assert.equal((await s.note(fixed)).text, 'typo');
+  assert.equal((await inbox()).id, second);
+});
+
+test('editing a scheduled note can reschedule it or send it now', async () => {
+  const id = await post('soon', { unlockAt: tomorrow() });
+  const moved = await post('soon', { replaces: id, unlockAt: tomorrow() });
+  assert.notEqual((await inbox()).id, moved);
+  const now = await post('now', { replaces: moved });
+  assert.equal((await inbox()).id, now);
+});
+
+test('a failed edit keeps the original', async () => {
+  const id = await post('original');
+  assert.equal((await s.sender('/api/message', { text: '', replaces: id })).status, 400);
+  assert.equal((await s.note(id)).text, 'original');
+});
+
+test('changes survive a restart and a deleted id is not reused', async () => {
+  const keep = await post('stays');
+  const gone = await post('goes');
+  await s.sender('/api/message/delete', { id: gone });
+  await s.restart();
+  assert.equal((await s.note(keep)).text, 'stays');
+  assert.equal(await s.note(gone), undefined);
+  assert.ok(await post('after restart') > gone);
+});

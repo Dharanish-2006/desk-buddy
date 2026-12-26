@@ -126,6 +126,18 @@ The eyes and touch interactions keep working without internet. The clock keeps i
 
 Messages sent from the site stay in the Neon history with their opened status. The OLED shows the newest note after the hidden touch pattern, displays a heart for three seconds, and hides the note after 15 seconds. Touching the sensor hides it sooner. Long notes turn to a second page. Previewing in the website simulator does not mark a note as seen. The screen is English only, so emoji are rejected (use a drawing). The screen gives a tiny dot when there is an unread note.
 
+Until she opens a note, you can **Edit** or **Delete** it from the list on the Write tab. The device picks up the change within about 15 seconds.
+
+## Tests
+
+```sh
+cd server
+npm install
+npm test
+```
+
+The tests start their own server with temporary storage and ignore `.env`. Browser tests are skipped unless Playwright is installed (`npm install --no-save playwright && npx playwright install chromium`). To also test against Postgres, set `TEST_DATABASE_URL` to an **empty, throwaway** database. Firmware is not covered.
+
 ## Before gifting
 
 - [ ] Clock and date are correct
