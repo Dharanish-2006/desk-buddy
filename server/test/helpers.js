@@ -2,6 +2,7 @@
 const { spawn } = require('child_process');
 const fs = require('fs');
 const net = require('net');
+const http = require('http');
 const os = require('os');
 const path = require('path');
 
@@ -17,12 +18,21 @@ async function startServer() {
   const port = await freePort();
   const url = `http://127.0.0.1:${port}`;
   let child;
+  // A stand-in for Telegram, so alerts can be checked without sending anything.
+  const alerts = [];
+  const telegram = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', (c) => { raw += c; });
+    req.on('end', () => { alerts.push(JSON.parse(raw).text); res.end('{}'); });
+  });
+  await new Promise((resolve) => telegram.listen(0, '127.0.0.1', resolve));
   const run = () => new Promise((resolve, reject) => {
     // Only these variables are passed on, so real keys, Telegram and the real database stay out.
     child = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], {
       env: {
         PATH: process.env.PATH, SKIP_ENV_FILE: '1', SENDER_KEY: SENDER, DEVICE_KEY: DEVICE, PORT: String(port),
         DATA_FILE: path.join(dir, 'data.json'), DATABASE_URL: process.env.TEST_DATABASE_URL || '',
+        TELEGRAM_BOT_TOKEN: 'test', TELEGRAM_CHAT_ID: '1', TELEGRAM_API: `http://127.0.0.1:${telegram.address().port}`,
       },
     });
     let log = '';
@@ -41,12 +51,13 @@ async function startServer() {
   };
   return {
     url,
+    alerts,
     sender: (route, body) => call(route, SENDER, body),
     device: (route, body, headers) => call(route, DEVICE, body, headers),
     call,
     note: async (id) => (await call('/api/status', SENDER)).messages.find((m) => m.id === id),
     restart: async () => { await halt(); await run(); },
-    stop: async () => { await halt(); fs.rmSync(dir, { recursive: true, force: true }); },
+    stop: async () => { await halt(); telegram.close(); fs.rmSync(dir, { recursive: true, force: true }); },
   };
 }
 

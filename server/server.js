@@ -12,7 +12,8 @@ if (!process.env.SKIP_ENV_FILE) try {
   }
 } catch (e) { if (e.code !== 'ENOENT') throw e; }
 
-const { SENDER_KEY, DEVICE_KEY, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, DATABASE_URL, PORT = 3000 } = process.env;
+const { SENDER_KEY, DEVICE_KEY, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, DATABASE_URL, PORT = 3000,
+  TELEGRAM_API = 'https://api.telegram.org' } = process.env;
 if (!SENDER_KEY || !DEVICE_KEY || SENDER_KEY.length < 12 || DEVICE_KEY.length < 12) {
   console.error('Set SENDER_KEY and DEVICE_KEY (12+ characters each).');
   process.exit(1);
@@ -57,7 +58,12 @@ if (DATABASE_URL) {
 }
 
 const save = () => fs.writeFileSync(FILE, JSON.stringify(db));
+// The device checks in every 15 seconds. Saving each one would stop a free database from ever
+// sleeping, so the time lives in memory and is written at most once an hour.
+const LAST_SEEN_SAVE_MS = 60 * 60 * 1000;
+let stateSavedAt = 0;
 const persistState = async () => {
+  stateSavedAt = Date.now();
   if (!pool) return save();
   await pool.query(
     `INSERT INTO desk_buddy_state (id, last_seen, taps) VALUES (1, $1, $2::jsonb)
@@ -122,7 +128,7 @@ const REPLIES = { love: 'thinking of you', miss: 'miss you', call: 'call me when
 const alertPhone = async (text) => {
   if (!TELEGRAM_BOT_TOKEN || !TELEGRAM_CHAT_ID) return;
   try {
-    const r = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`, {
+    const r = await fetch(`${TELEGRAM_API}/bot${TELEGRAM_BOT_TOKEN}/sendMessage`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ chat_id: TELEGRAM_CHAT_ID, text }),
@@ -246,21 +252,30 @@ const server = http.createServer(async (req, res) => {
         // The phone version polls too; only the real device counts as checked in.
         if (req.headers['x-client'] !== 'phone') {
           db.lastSeen = new Date().toISOString();
-          await persistState();
+          if (Date.now() - stateSavedAt >= LAST_SEEN_SAVE_MS) await persistState();
         }
         return send(res, 200, inbox());
       case 'POST /api/device/read': {
         const item = visible().find((m) => m.id === Number(body.id));
-        if (item) await markRead(item);
+        if (item && !item.read) {
+          await markRead(item);
+          // No note text: the alert may pop up where others can see it.
+          alertPhone('Desk Buddy: she opened your note');
+        }
         return send(res, 200, { ok: true });
       }
       case 'POST /api/device/tap':
-      case 'POST /api/simulation/tap':
+      case 'POST /api/simulation/tap': {
         const kind = Object.hasOwn(REPLIES, body.kind) ? body.kind : 'love';
-        db.taps = [{ at: new Date().toISOString(), kind }, ...db.taps].slice(0, 10);
-        await persistState();
-        alertPhone(`Desk Buddy: ${REPLIES[kind]}`);
+        // Simulator gestures are only tests, so they never appear as her reply.
+        const testing = route === 'POST /api/simulation/tap';
+        if (!testing) {
+          db.taps = [{ at: new Date().toISOString(), kind }, ...db.taps].slice(0, 10);
+          await persistState();
+        }
+        alertPhone(`Desk Buddy${testing ? ' (test)' : ''}: ${REPLIES[kind]}`);
         return send(res, 200, { ok: true });
+      }
       default:
         return send(res, 404, { error: 'not found' });
     }

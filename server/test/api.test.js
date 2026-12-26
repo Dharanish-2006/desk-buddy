@@ -96,3 +96,38 @@ test('changes survive a restart and a deleted id is not reused', async () => {
   assert.equal(await s.note(gone), undefined);
   assert.ok(await post('after restart') > gone);
 });
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 200));
+
+test('one alert when she opens a note, without its text', async () => {
+  const id = await post('secret words');
+  await settle();
+  s.alerts.length = 0;
+  await s.device('/api/device/read', { id });
+  await s.device('/api/device/read', { id });
+  await settle();
+  assert.deepEqual(s.alerts, ['Desk Buddy: she opened your note']);
+});
+
+test('simulator taps alert as tests and are not saved as her replies', async () => {
+  const before = (await s.sender('/api/status')).taps;
+  s.alerts.length = 0;
+  await s.sender('/api/simulation/tap', { kind: 'miss' });
+  await settle();
+  assert.deepEqual((await s.sender('/api/status')).taps, before);
+  await s.device('/api/device/tap', { kind: 'call' });
+  await settle();
+  assert.equal((await s.sender('/api/status')).taps[0].kind, 'call');
+  assert.deepEqual(s.alerts, ['Desk Buddy (test): miss you', 'Desk Buddy: call me when you can']);
+});
+
+test('repeated check-ins are not each written to storage', async () => {
+  await s.restart();
+  await inbox();
+  const saved = (await s.sender('/api/status')).lastSeen;
+  await settle();
+  await inbox();
+  assert.notEqual((await s.sender('/api/status')).lastSeen, saved);
+  await s.restart();
+  assert.equal((await s.sender('/api/status')).lastSeen, saved);
+});

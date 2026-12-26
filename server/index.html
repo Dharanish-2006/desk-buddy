@@ -119,7 +119,7 @@ footer{border-top:1px solid var(--line);padding:22px 0 30px;color:var(--muted);f
 
 <section class="view" id="preview" aria-labelledby="h-preview">
 <h1 id="h-preview">Try it before you build it.</h1>
-<p class="lede">Tap the screen or use the buttons. Reply gestures send a Telegram alert when your sender key is saved.</p>
+<p class="lede">Tap the screen or use the buttons. Reply gestures send a test Telegram alert when your sender key is saved. They are not recorded as her replies.</p>
 <div class="split">
 <div id="device">
 <div class="device"><div id="screen" class="screen" tabindex="0" role="button" aria-label="Simulated Desk Buddy screen"></div><p class="screenfoot">128 x 64 OLED and touch sensor</p></div>
@@ -178,7 +178,7 @@ $('since').onchange=()=>localStorage.setItem('desk-buddy-since',$('since').value
 const REPLIES={love:'thinking of you',miss:'miss you',call:'call me when you can',busy:'busy right now, later'};
 const lastReply=t=>!t?'none yet':typeof t==='string'?'thinking of you, '+niceTime(t):(REPLIES[t.kind]||t.kind)+', '+niceTime(t.at);
 async function sendSimulatedReply(kind){
- try{await api('/api/simulation/tap',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind})});$('deviceStatus').textContent='Simulator sent “'+REPLIES[kind]+'” to Telegram.';}
+ try{await api('/api/simulation/tap',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind})});$('deviceStatus').textContent='Test alert “'+REPLIES[kind]+'” sent to Telegram.';}
  catch(e){$('deviceStatus').textContent=e.message==='wrong key'?'Enter your sender key to send simulator gestures to Telegram.':'Telegram gesture failed: '+e.message;}
 }
 function daysScreen(){

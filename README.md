@@ -57,6 +57,10 @@ On the real device, two quick taps send the configured Telegram message. In the 
 
 The bot must already have been started in Telegram. A failed Telegram request does not block device messages or the OLED.
 
+You also get an alert the first time she opens a note (without its text). Gestures tried in the website simulator arrive marked **(test)** and are not saved as her replies.
+
+To let a free database sleep, the server saves the device's last check-in at most once an hour.
+
 ## 3. Firmware upload
 
 1. Install Arduino IDE and the Espressif ESP32 board package.
