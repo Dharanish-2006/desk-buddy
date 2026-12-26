@@ -117,7 +117,7 @@ A "hold" is about 1 second. Replies make the eyes look happy and show no text.
 Open `https://<your-app>.onrender.com/pocket` on her phone and add it to the home screen. It looks and works like a plain clock named "Clock".
 
 1. Hold the screen for 5 seconds to open setup. Enter the `DEVICE_KEY` and, optionally, your start date.
-2. Use the same gestures as the device: tap · tap · hold for the note, and so on. A faint dot means a new note.
+2. One tap shows blinking eyes for 10 seconds. Otherwise use the same gestures as the device: tap · tap · hold for the note, and so on. A faint dot means a new note.
 3. A touch, leaving the app, or 15 seconds hides the note again. Notes are not saved on the phone.
 
 The key stays in that phone's browser, so share it only with her. The browser may show the site address during installation.

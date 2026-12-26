@@ -18,6 +18,13 @@ body{height:100dvh;background:#000;color:#eee;font-family:system-ui,sans-serif;o
 #mark{height:20px;color:#666;font-size:14px}
 #note{font-size:24px;line-height:1.4;overflow-wrap:anywhere;max-width:100%}
 canvas{width:192px;height:192px;image-rendering:pixelated}
+#eyes{display:flex;gap:8vw}
+#eyes i{position:relative;width:30vw;max-width:130px;aspect-ratio:5/4;background:#eee;border-radius:28px;animation:blink 4s infinite}
+#eyes b{position:absolute;top:50%;left:50%;width:34%;aspect-ratio:1;border-radius:50%;background:#000;transform:translate(calc(-50% + var(--gx,0px)),calc(-50% + var(--gy,0px)));transition:transform .2s ease-out}
+#eyes.happy i{background:none;border:12px solid transparent;border-top-color:#eee;border-radius:50%;animation:none}
+#eyes.happy b{display:none}
+@keyframes blink{0%,94%,100%{transform:scaleY(1)}97%{transform:scaleY(.08)}}
+@media (prefers-reduced-motion:reduce){#eyes i{animation:none}#eyes b{transition:none}}
 [hidden]{display:none!important}
 dialog{margin:auto;background:#151515;color:#eee;border:1px solid #333;border-radius:14px;padding:20px;width:min(320px,90vw)}
 label{display:block;font-size:13px;color:#aaa;margin-bottom:12px}
@@ -27,6 +34,7 @@ input,button{display:block;width:100%;font:inherit;padding:10px;margin-top:5px;b
 <body>
 <main id="face" aria-label="Clock">
   <div id="clock"><div id="time"></div><div id="date"></div></div>
+  <div id="eyes" hidden aria-hidden="true"><i><b></b></i><i><b></b></i></div>
   <canvas id="art" width="16" height="16" hidden></canvas>
   <div id="note" hidden></div>
   <div id="mark"></div>
@@ -39,13 +47,14 @@ input,button{display:block;width:100%;font:inherit;padding:10px;margin-top:5px;b
   </form>
 </dialog>
 <script>
-// A plain clock. Gestures on it: tap tap hold = note, tap tap = thinking of you,
+// A plain clock. Gestures on it: tap = eyes for 10 seconds, tap tap hold = note, tap tap = thinking of you,
 // hold tap = miss you, hold hold = call me, tap hold = busy, tap hold tap = days.
 // Hold 5 seconds = setup. Notes are kept in memory only, never stored on the phone.
 const $ = (id) => document.getElementById(id);
 const store = { get: (k) => { try { return localStorage.getItem(k) || ''; } catch { return ''; } },
   set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
 let turn = 0; // changes on every hide or touch, so a slow load cannot show a note late
+let eyesTimer, happyTimer, gazeAt = 0;
 let inbox = null, open = false, hideTimer, seq = '', seqTimer, downAt = 0, longTimer, ignore = false;
 
 const api = async (path, body) => {
@@ -61,6 +70,25 @@ function tick() {
   $('time').textContent = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
   $('date').textContent = now.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' });
   if (open && inbox?.art) paint(inbox.art);
+  if (!$('eyes').hidden && Date.now() >= gazeAt) {
+    gazeAt = Date.now() + 1200 + Math.random() * 1600;
+    $('eyes').style.setProperty('--gx', Math.round(Math.random() * 24 - 12) + 'px');
+    $('eyes').style.setProperty('--gy', Math.round(Math.random() * 14 - 7) + 'px');
+  }
+}
+// The eyes hold nothing private, so gestures keep working while they are showing.
+function closeEyes() {
+  clearTimeout(eyesTimer); clearTimeout(happyTimer);
+  $('eyes').hidden = true; $('eyes').classList.remove('happy'); $('clock').hidden = false;
+}
+function happy() {
+  clearTimeout(happyTimer); $('eyes').classList.add('happy');
+  happyTimer = setTimeout(() => $('eyes').classList.remove('happy'), 3000);
+}
+function showEyes() {
+  if (!$('eyes').hidden) happy();
+  $('clock').hidden = true; $('eyes').hidden = false;
+  clearTimeout(eyesTimer); eyesTimer = setTimeout(closeEyes, 10000);
 }
 function paint(hex) {
   if (!/^(?:[0-9a-f]{64}){1,2}$/.test(hex)) return;
@@ -72,11 +100,11 @@ function paint(hex) {
   }
 }
 function hide() {
-  open = false; turn++; clearTimeout(hideTimer);
+  open = false; turn++; clearTimeout(hideTimer); closeEyes();
   $('clock').hidden = false; $('art').hidden = $('note').hidden = true; $('note').textContent = ''; dot();
 }
 function show(text, art) {
-  open = true; clearTimeout(hideTimer);
+  open = true; clearTimeout(hideTimer); closeEyes();
   $('clock').hidden = true; $('note').hidden = false; $('note').textContent = text; $('art').hidden = !art;
   if (art) paint(art);
   $('mark').textContent = '';
@@ -104,10 +132,11 @@ function days() {
   show(Math.max(0, Math.round((today - Date.UTC(y, m - 1, d)) / 864e5)) + ' days of us · ' + Math.round((next - today) / 864e5) + ' to the next anniversary', '');
 }
 function run(p) {
+  if (p === 'S') return showEyes();
   if (p === 'SSL') return reveal();
   if (p === 'SLS') return days();
   const kind = { SS: 'love', LS: 'miss', LL: 'call', SL: 'busy' }[p];
-  if (kind) api('tap', { kind }).then(() => mark('✓'), () => mark('✕'));
+  if (kind) api('tap', { kind }).then(() => { mark('✓'); if (!$('eyes').hidden) happy(); }, () => mark('✕'));
 }
 const face = $('face');
 face.addEventListener('pointerdown', (e) => {

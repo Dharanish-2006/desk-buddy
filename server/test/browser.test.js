@@ -120,4 +120,34 @@ test('phone: opens the note, and reports a wrong key', { skip }, async () => {
   await page.close();
 });
 
+test('phone: one tap shows the eyes, replies still work, and they go away', { skip }, async () => {
+  const page = await open('/pocket', 'pocket-key', DEVICE);
+  const tap = () => page.mouse.click(100, 100);
+  await tap();
+  await page.waitForSelector('#eyes', { state: 'visible' });
+  assert.equal(await page.isVisible('#clock'), false);
+  assert.equal(await page.isVisible('#note'), false);
+  await tap();
+  await tap();
+  await page.waitForSelector('#eyes.happy');
+  assert.equal((await s.sender('/api/status')).taps[0].kind, 'love');
+  await leave(page);
+  assert.equal(await page.isVisible('#eyes'), false);
+  assert.equal(await page.isVisible('#clock'), true);
+  await page.close();
+});
+
+test('phone: the eyes close by themselves and make way for a note', { skip }, async () => {
+  await post('behind the eyes');
+  const page = await open('/pocket', 'pocket-key', DEVICE);
+  await page.evaluate(() => run('S'));
+  await page.evaluate(() => run('SSL'));
+  assert.equal(await page.isVisible('#eyes'), false);
+  assert.match(await page.innerText('#note'), /behind the eyes/);
+  await page.evaluate(() => { hide(); run('S'); });
+  await page.waitForSelector('#eyes', { state: 'hidden', timeout: 12000 });
+  assert.equal(await page.isVisible('#clock'), true);
+  await page.close();
+});
+
 test('no script errors on either page', { skip }, () => assert.deepEqual(errors, []));
