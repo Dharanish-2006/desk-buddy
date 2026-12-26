@@ -122,7 +122,7 @@ async function initStorage() {
   console.log('Using Postgres storage.');
 }
 
-const REPLIES = { love: 'thinking of you', miss: 'miss you', call: 'call me when you can', busy: 'busy right now, later' };
+const REPLIES = { miss: 'miss you', call: 'call me when you can', busy: "don't call me" };
 
 // Optional phone alert. A failure here never affects the bot.
 const alertPhone = async (text) => {
@@ -266,7 +266,8 @@ const server = http.createServer(async (req, res) => {
       }
       case 'POST /api/device/tap':
       case 'POST /api/simulation/tap': {
-        const kind = Object.hasOwn(REPLIES, body.kind) ? body.kind : 'love';
+        const { kind } = body;
+        if (!Object.hasOwn(REPLIES, kind)) return send(res, 400, { error: 'unknown reply' });
         // Simulator gestures are only tests, so they never appear as her reply.
         const testing = route === 'POST /api/simulation/tap';
         if (!testing) {

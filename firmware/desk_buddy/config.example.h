@@ -10,9 +10,6 @@
 #define BDAY_MONTH   1
 #define BDAY_DAY     1
 
-// Secret pattern to show a message. S = short tap, L = hold about 1 second.
-#define SECRET_PATTERN "SSL"
-
 #define WATER_EVERY_MIN 45
 
 // Uncomment only when running in the Wokwi simulator (skips the Wi-Fi setup hotspot).

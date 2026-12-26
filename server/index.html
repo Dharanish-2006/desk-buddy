@@ -101,7 +101,7 @@ footer{border-top:1px solid var(--line);padding:22px 0 30px;color:var(--muted);f
 
 <section class="view" id="write" aria-labelledby="h-write">
 <h1 id="h-write">Your note, on her desk.</h1>
-<p class="lede">It waits quietly until she taps the secret pattern.</p>
+<p class="lede">It waits quietly until she opens it from the hidden menu.</p>
 <div class="split">
 <div class="panel" id="send">
 <div class="field"><label class="label" for="text">Message <span id="count">0 / 80</span></label><textarea id="text" maxlength="80" rows="3" placeholder="A tiny thought for her"></textarea></div>
@@ -119,15 +119,15 @@ footer{border-top:1px solid var(--line);padding:22px 0 30px;color:var(--muted);f
 
 <section class="view" id="preview" aria-labelledby="h-preview">
 <h1 id="h-preview">Try it before you build it.</h1>
-<p class="lede">Tap the screen or use the buttons. Reply gestures send a test Telegram alert when your sender key is saved. They are not recorded as her replies.</p>
+<p class="lede">Tap the screen or use the buttons. Replies chosen here send a test Telegram alert when your sender key is saved. They are not recorded as her replies.</p>
 <div class="split">
 <div id="device">
 <div class="device"><div id="screen" class="screen" tabindex="0" role="button" aria-label="Simulated Desk Buddy screen"></div><p class="screenfoot">128 x 64 OLED and touch sensor</p></div>
 <div class="meta"><span id="modeChip" hidden></span><span>Mood: <b id="moodValue">Normal</b></span><span>Screen: <b id="screenValue">BOOT</b></span><span id="modeValue">Mode: Online</span></div>
-<div class="field"><div class="controls"><button id="short" class="primary">Tap</button><button id="hold">Hold 1 second</button><button id="tripletap">Tap three times</button><button id="longhold">Hold 5 seconds</button><button id="sadnow">Make it sleepy</button><button id="demo">Load sample note</button><button id="offlineToggle" class="quiet wide">Simulate offline</button></div></div>
+<div class="field"><div class="controls"><button id="short" class="primary">Tap</button><button id="hold">Hold 1 second</button><button id="sadnow">Make it sleepy</button><button id="demo">Load sample note</button><button id="offlineToggle" class="quiet wide">Simulate offline</button></div></div>
 <div class="field"><label class="label" for="since">Together since <span>for the day counter</span></label><input id="since" type="date"></div>
 </div>
-<div id="controls"><h2>Touch gestures</h2><p class="hint">A hold is about 1 second. Any touch hides an open note.</p><dl class="gestures"><div><dt>Tap</dt><dd>Happy eyes. On the clock, shows weather.</dd></div><div><dt>Tap, tap</dt><dd>Sends "thinking of you".</dd></div><div><dt>Tap, tap, tap</dt><dd>Angry eyes. On the clock, opens the focus timer.</dd></div><div><dt>Tap, tap, hold</dt><dd>Opens the newest note.</dd></div><div><dt>Hold, tap</dt><dd>Replies "miss you".</dd></div><div><dt>Hold, hold</dt><dd>Replies "call me".</dd></div><div><dt>Tap, hold</dt><dd>Replies "busy".</dd></div><div><dt>Tap, hold, tap</dt><dd>Days together and countdowns.</dd></div><div><dt>Hold 5 seconds</dt><dd>Switches between face and clock.</dd></div><div><dt>Leave it 60 seconds</dt><dd>Eyes turn sleepy.</dd></div></dl></div>
+<div id="controls"><h2>Touch controls</h2><p class="hint">Only two actions: tap, and hold for about 1 second. Any touch hides an open note.</p><dl class="gestures"><div><dt>Hold</dt><dd>Opens the menu.</dd></div><div><dt>Tap in the menu</dt><dd>Moves to the next item.</dd></div><div><dt>Hold in the menu</dt><dd>Chooses the item.</dd></div><div><dt>Menu items</dt><dd>Note, Miss you, Call me, Don't call me, Our days, Clock, Weather, Focus, Close.</dd></div><div><dt>Tap the face</dt><dd>Happy eyes. Three quick taps make them angry.</dd></div><div><dt>Leave it 60 seconds</dt><dd>Eyes turn sleepy.</dd></div></dl></div>
 </div></section>
 
 <section class="view" id="build" aria-labelledby="h-build">
@@ -146,14 +146,14 @@ footer{border-top:1px solid var(--line);padding:22px 0 30px;color:var(--muted);f
 <details class="fold" id="manual"><summary><h2>Care and troubleshooting</h2><span>Power, offline, fixes</span></summary><div class="fold-body"><div class="manual-section"><h3>Power-on sequence</h3><ol><li>Connect USB-C power. The OLED shows a short Desk Buddy greeting.</li><li>It searches for saved Wi-Fi. Once connected, it syncs time and weather.</li><li>If no saved network connects, it opens the <b>DeskBuddy-Setup</b> portal.</li></ol></div>
 <div class="manual-section"><h3>Wi-Fi and weather</h3><p>Desk Buddy supports 2.4 GHz Wi-Fi. It stores network credentials on the ESP32, syncs time over NTP, and reads current temperature, humidity, wind and conditions from Open-Meteo using a supported city’s public centre. Weather refreshes every 10 minutes. The setup phone’s exact coordinates stay on the phone and are used only to pick the nearest supported city.</p></div>
 <div class="manual-section"><h3>Offline behavior</h3><ul><li>Animated face and touch actions keep working when the router or internet is down.</li><li>The time screen keeps the last synced time; the weather screen says Offline.</li><li>It retries Wi-Fi automatically about once a minute, then refreshes clock/weather after reconnecting.</li><li>Telegram alerts and message sync wait until the connection returns.</li></ul></div>
-<div class="manual-section"><h3>Small Desk Buddy extras</h3><p>The 25-minute focus timer stays available from the clock screen. A gentle water reminder appears about every 45 minutes during daytime. These are Desk Buddy additions alongside the Momo face, time, weather, setup and offline features.</p></div>
+<div class="manual-section"><h3>Small Desk Buddy extras</h3><p>The 25-minute focus timer is the Focus item in the menu. A gentle water reminder appears about every 45 minutes during daytime. These are Desk Buddy additions alongside the Momo face, time, weather, setup and offline features.</p></div>
 <div class="manual-section"><h3>Changing Wi-Fi later</h3><p>Make the saved router unavailable when Desk Buddy next restarts. After it fails to reconnect, join the setup hotspot and enter the new network. It retains the saved note and location settings.</p></div>
 <div class="manual-section"><h3>Troubleshooting</h3><div class="table-wrap"><table><thead><tr><th>Symptom</th><th>Check</th><th>Try</th></tr></thead><tbody>
 <tr><td>Blank OLED</td><td>Power, SDA/SCL, I²C address</td><td>Check 3V3/GND, GPIO 5 SDA, GPIO 6 SCL, and address 0x3C.</td></tr>
 <tr><td>Setup page will not open</td><td>Phone remains on the device hotspot</td><td>Turn off mobile data temporarily, then visit 192.168.4.1.</td></tr>
 <tr><td>Wi-Fi will not connect</td><td>Network band or password</td><td>Use 2.4 GHz and check the password. The ESP32-C3 does not join 5 GHz.</td></tr>
 <tr><td>Touch feels unreliable</td><td>TTP223 placement</td><td>Check GPIO 4, power and ground; test the sensor before fixing it under the case.</td></tr>
-<tr><td>Telegram alert missing</td><td>Server bot settings</td><td>Check TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in Render; the device sends the alert on two quick taps.</td></tr>
+<tr><td>Telegram alert missing</td><td>Server bot settings</td><td>Check TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in Render; the device sends the alert when you choose a reply in its menu.</td></tr>
 </tbody></table></div></div>
 <div class="manual-section"><h3>Desk Buddy specification</h3><div class="specs"><div class="spec"><strong>ESP32-C3</strong><span>Wi-Fi microcontroller</span></div><div class="spec"><strong>128 × 64 OLED</strong><span>SSD1306 over I²C</span></div><div class="spec"><strong>TTP223</strong><span>Capacitive touch input</span></div><div class="spec"><strong>USB-C</strong><span>5V power for this version</span></div></div></div>
 </div></details>
@@ -171,12 +171,12 @@ $('forget').onclick=()=>{localStorage.removeItem(KEY_STORE);$('key').value='';$(
 const api=async(url,opts={})=>{const r=await fetch(url,{...opts,headers:{'x-key':$('key').value,...(opts.headers||{})}});const data=await r.json();if(!r.ok)throw new Error(data.error||`Request failed (${r.status})`);return data;};
 const escapeHtml=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const niceTime=t=>t?new Date(t).toLocaleString():'never';
-let state={screen:'BOOT',mood:'NORMAL',moodAt:0,lastTouchAt:Date.now(),screenAt:Date.now(),bootUntil:Date.now()+3000,sequence:'',sequenceTimer:0,revealAt:0,timerEnd:0,timerRunning:false,messages:[],sampleMode:false,mode:navigator.onLine?'Online':'Offline',forcedOffline:false,weather:null,locationName:'Chennai'};
+let state={screen:'BOOT',mood:'NORMAL',moodAt:0,lastTouchAt:Date.now(),screenAt:Date.now(),bootUntil:Date.now()+3000,menuIndex:0,menuAt:0,tapCount:0,lastTapAt:0,revealAt:0,timerEnd:0,timerRunning:false,messages:[],sampleMode:false,mode:navigator.onLine?'Online':'Offline',forcedOffline:false,weather:null,locationName:'Chennai'};
 const weatherNames={0:'Clear',1:'Mostly clear',2:'Partly cloudy',3:'Overcast',45:'Fog',48:'Fog',51:'Drizzle',61:'Rain',71:'Snow',80:'Showers',95:'Storm'};
 $('since').value=localStorage.getItem('desk-buddy-since')||'';
 $('since').onchange=()=>localStorage.setItem('desk-buddy-since',$('since').value);
-const REPLIES={love:'thinking of you',miss:'miss you',call:'call me when you can',busy:'busy right now, later'};
-const lastReply=t=>!t?'none yet':typeof t==='string'?'thinking of you, '+niceTime(t):(REPLIES[t.kind]||t.kind)+', '+niceTime(t.at);
+const REPLIES={miss:'miss you',call:'call me when you can',busy:"don't call me"};
+const lastReply=t=>!t?'none yet':(REPLIES[t.kind]||'a tap')+', '+niceTime(t.at||t);
 async function sendSimulatedReply(kind){
  try{await api('/api/simulation/tap',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind})});$('deviceStatus').textContent='Test alert “'+REPLIES[kind]+'” sent to Telegram.';}
  catch(e){$('deviceStatus').textContent=e.message==='wrong key'?'Enter your sender key to send simulator gestures to Telegram.':'Telegram gesture failed: '+e.message;}
@@ -202,6 +202,10 @@ function drawScreen(){
  $('modeChip').classList.toggle('offline',state.mode==='Offline');
  const box=$('screen'),screen={dataset:box.dataset,querySelector:q=>box.querySelector(q),set innerHTML(h){if(box.dataset.html!==h){box.innerHTML=h;box.dataset.html=h;}}};
  if(state.screen==='BOOT'){screen.innerHTML='<strong style="font-size:19px;letter-spacing:2px">DESK BUDDY</strong><small style="margin-top:8px">your little companion</small>';return;}
+ if(state.screen==='MENU'){
+   if(now-state.menuAt>=10000){state.screen='EYES';drawScreen();return;}
+   screen.innerHTML='<small>'+(state.menuIndex+1)+'/'+MENU.length+'</small><strong style="font-size:19px;margin:10px 0">'+menuLabel(state.menuIndex)+'</strong><small>tap: next &nbsp; hold: ok</small>';return;
+ }
  if(state.screen==='EYES'){screen.innerHTML=screenEyes();return;}
  if(state.screen==='DAYS'){if(now-state.screenAt>=10000){state.screen='EYES';drawScreen();return;}screen.innerHTML=daysScreen();return;}
  if(state.screen==='SECRET'){
@@ -223,7 +227,7 @@ function drawScreen(){
  }
  if(state.screen==='TIMER'){
    const ms=state.timerRunning?Math.max(0,state.timerEnd-now):25*60*1000;
-   screen.innerHTML='<span class="timer">'+String(Math.floor(ms/60000)).padStart(2,'0')+':'+String(Math.floor(ms/1000)%60).padStart(2,'0')+'</span><small>'+(state.timerRunning?'focus':'hold 1 second to start')+'</small>';
+   screen.innerHTML='<span class="timer">'+String(Math.floor(ms/60000)).padStart(2,'0')+':'+String(Math.floor(ms/1000)%60).padStart(2,'0')+'</span><small>'+(state.timerRunning?'focus':'done')+'</small>';
    if(state.timerRunning&&ms===0){state.timerRunning=false;setTimeout(()=>{if(state.screen==='TIMER')state.screen='EYES';drawScreen();},1800);}return;
  }
 }
@@ -302,43 +306,49 @@ $('sendButton').onclick=async()=>{const btn=$('sendButton');btn.disabled=true;bt
 };
 $('refresh').onclick=()=>{state.sampleMode=false;refresh();};
 $('demo').onclick=()=>{state.sampleMode=true;state.messages=[{id:-1,text:'I hope this makes you smile today.',createdAt:new Date().toISOString(),read:false}];renderHistory();drawScreen();$('deviceStatus').textContent='Sample mode: this note stays in the simulator and is not sent to the server.';};
-function applyPattern(p){
- state.sequence='';
- if(p==='SSL'){
-   state.screen='SECRET';state.revealAt=Date.now();drawScreen();
+// ---------- the same two actions as the device: tap and hold ----------
+const MENU=['Note','Miss you','Call me',"Don't call me",'Our days','Clock','Weather','Focus','Close'];
+const menuLabel=i=>i===0&&newestNote()&&!newestNote().read?'Note *':i===7&&state.timerRunning?'Stop focus':MENU[i];
+function choose(i){
+ const item=MENU[i];state.screen='EYES';
+ if(item==='Note'){
+   state.screen='SECRET';state.revealAt=Date.now();
    const newest=newestNote();
    // Previewing must never mark a real note as seen; only the sample note changes.
    if(newest&&newest.id<0){newest.read=true;renderHistory();}
- }else if(p==='SS'){
-   if(state.screen==='EYES'){state.mood='HAPPY';state.moodAt=Date.now();}
-   beep(720);setTimeout(()=>beep(920,'sine',.13),100);
-   sendSimulatedReply('love');
- }else if(p==='LS'||p==='LL'||p==='SL'){
-   if(state.screen==='EYES'){state.mood='HAPPY';state.moodAt=Date.now();}
-   sendSimulatedReply({LS:'miss',LL:'call',SL:'busy'}[p]);
- }else if(p==='SLS'){state.screen='DAYS';
- }else if(p==='SSS'&&state.screen==='EYES'){state.mood='ANGRY';state.moodAt=Date.now();beep(240,'sawtooth',.2);}
- else if(p==='S'&&state.screen==='EYES'){state.mood='HAPPY';state.moodAt=Date.now();beep(650);setTimeout(()=>beep(880,'sine',.14),100);}
- else if(p==='S'&&state.screen==='CLOCK'){state.screen='WEATHER';}
- else if(p==='SSS'&&state.screen==='CLOCK'){state.screen='TIMER';}
- else if(p==='S'&&state.screen==='TIMER'){state.screen='CLOCK';}
- else if(p==='L'&&state.screen==='TIMER'){state.timerRunning=!state.timerRunning;state.timerEnd=Date.now()+25*60*1000;}
- if(state.screen!=='EYES')state.screenAt=Date.now();
+ }else if(i>=1&&i<=3){
+   state.mood='HAPPY';state.moodAt=Date.now();beep(720);setTimeout(()=>beep(920,'sine',.13),100);
+   sendSimulatedReply(['miss','call','busy'][i-1]);
+ }else if(item==='Our days')state.screen='DAYS';
+ else if(item==='Clock')state.screen='CLOCK';
+ else if(item==='Weather')state.screen='WEATHER';
+ else if(item==='Focus'){state.timerRunning=!state.timerRunning;if(state.timerRunning){state.timerEnd=Date.now()+25*60*1000;state.screen='TIMER';}}
+ state.screenAt=Date.now();
+}
+function simTap(){
+ const now=Date.now();state.lastTouchAt=now;
+ if(state.screen==='SECRET'||state.screen==='DAYS')state.screen='EYES';
+ else if(state.screen==='MENU'){state.menuIndex=(state.menuIndex+1)%MENU.length;state.menuAt=now;}
+ else if(state.screen==='EYES'){
+   state.tapCount=now-state.lastTapAt<700?state.tapCount+1:1;state.lastTapAt=now;
+   state.mood=state.tapCount>=3?'ANGRY':'HAPPY';state.moodAt=now;beep(state.mood==='ANGRY'?240:650);
+ }else state.screen='EYES';
  drawScreen();
 }
-function touch(kind){
+function simHold(){
  state.lastTouchAt=Date.now();
- if(state.screen==='SECRET'||state.screen==='DAYS'){state.screen='EYES';state.sequence='';drawScreen();return;}
- state.sequence+=kind;clearTimeout(state.sequenceTimer);
- state.sequenceTimer=setTimeout(()=>applyPattern(state.sequence),720);
+ if(state.screen==='SECRET'||state.screen==='DAYS')state.screen='EYES';
+ else if(state.screen==='MENU')choose(state.menuIndex);
+ else{state.screen='MENU';state.menuIndex=0;state.menuAt=Date.now();state.mood='NORMAL';beep(520);}
+ drawScreen();
 }
-function longHold(){
- state.lastTouchAt=Date.now();state.sequence='';clearTimeout(state.sequenceTimer);
- state.screen=state.screen==='EYES'?'CLOCK':'EYES';state.screenAt=Date.now();state.mood='NORMAL';beep(520);setTimeout(()=>beep(1040,'sine',.18),180);drawScreen();
-}
-$('short').onclick=()=>touch('S');$('tripletap').onclick=()=>applyPattern('SSS');$('hold').onclick=()=>touch('L');$('longhold').onclick=longHold;
-$('screen').addEventListener('click',e=>{if(e.detail>0)touch('S');});
-$('screen').addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();touch('S');}});
+$('short').onclick=simTap;$('hold').onclick=simHold;
+let pressTimer,pressHeld=false;
+$('screen').addEventListener('pointerdown',()=>{pressHeld=false;pressTimer=setTimeout(()=>{pressHeld=true;simHold();},600);});
+for(const type of ['pointerup','pointerleave','pointercancel'])$('screen').addEventListener(type,()=>clearTimeout(pressTimer));
+$('screen').addEventListener('contextmenu',e=>e.preventDefault());
+$('screen').addEventListener('click',e=>{if(e.detail>0&&!pressHeld)simTap();});
+$('screen').addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();simTap();}else if(e.key.toLowerCase()==='h'){e.preventDefault();simHold();}});
 $('offlineToggle').onclick=()=>{state.forcedOffline=!state.forcedOffline;state.mode=state.forcedOffline?'Offline':(navigator.onLine?'Online':'Offline');$('offlineToggle').textContent=state.forcedOffline?'Return online':'Simulate offline';drawScreen();};
 window.addEventListener('offline',()=>{if(!state.forcedOffline)state.mode='Offline';drawScreen();});
 window.addEventListener('online',()=>{if(!state.forcedOffline)state.mode='Online';drawScreen();});

@@ -12,13 +12,16 @@
 #endif
 
 const int PIN_SDA = 5, PIN_SCL = 6, PIN_TOUCH = 4;
-const unsigned long LONG_MS = 600, FACE_MENU_HOLD_MS = 5000, HIDE_HOLD_MS = 5000, GAP_MS = 700;
+const unsigned long HOLD_MS = 600, QUICK_TAP_MS = 700, MENU_IDLE_MS = 10000;
 const unsigned long REVEAL_MS = 15000, REMIND_MS = 20000, TIMER_MS = 25UL * 60 * 1000;
 const unsigned long WEATHER_EVERY_MS = 10UL * 60 * 1000;
 
 U8G2_SSD1306_128X64_NONAME_F_HW_I2C oled(U8G2_R0, U8X8_PIN_NONE, PIN_SCL, PIN_SDA);
 
-enum Screen { EYES, CLOCK, WEATHER, TIMER, SECRET, DAYS };
+enum Screen { EYES, CLOCK, WEATHER, TIMER, SECRET, DAYS, MENU };
+// The one menu: hold to open, tap for the next item, hold to choose it.
+enum Item { M_NOTE, M_MISS, M_CALL, M_NOCALL, M_DAYS, M_CLOCK, M_WEATHER, M_FOCUS, M_CLOSE, M_COUNT };
+int menuIndex = 0;
 enum Mood { NORMAL, HAPPY, ANGRY, SAD };
 Screen screen = EYES;
 Mood mood = NORMAL;
@@ -34,10 +37,10 @@ QueueHandle_t replies;                  // waiting to be sent to the server
 const unsigned long REPLY_STALE_MS = 5UL * 60 * 1000;   // too old to still mean anything
 volatile long readId = 0;
 
-String pattern = "";
 bool wasDown = false, ignoreRelease = false;
-unsigned long downAt = 0, upAt = 0, secretAt = 0, remindAt = 0, lastWater = 0, focusStart = 0;
+unsigned long downAt = 0, lastTapAt = 0, menuAt = 0, secretAt = 0, remindAt = 0, lastWater = 0, focusStart = 0;
 unsigned long lastTouchAt = 0, moodAt = 0, retryAt = 0, screenAt = 0, startupUntil = 0;
+int tapCount = 0;
 bool reminding = false, timerOn = false;
 const char* remindText = "";
 Preferences preferences;
@@ -175,43 +178,66 @@ void setMood(Mood next) {
   if (mood != next) { mood = next; moodAt = millis(); }
 }
 
-void hide() { screen = EYES; screenAt = millis(); pattern = ""; }
+void hide() { screen = EYES; screenAt = millis(); }
 
 void queueReply(const char* kind) {
   Reply r = { kind, millis() };
-  xQueueSend(replies, &r, 0);            // drops the tap only if 4 are already waiting
+  xQueueSend(replies, &r, 0);            // drops it only if 4 are already waiting
+  setMood(HAPPY);
 }
 
-void handlePattern(const String& p) {
-  if (reminding) { reminding = false; return; }
-  if (p == SECRET_PATTERN) {
-    screen = SECRET;
-    secretAt = millis();
-    screenAt = secretAt;
-    xSemaphoreTake(lock, portMAX_DELAY);
-    if (unread) { unread = false; readId = messageId; }
-    xSemaphoreGive(lock);
-  } else if (p == "SS") {
-    queueReply("love");                  // silent "thinking of you"
-    if (screen == EYES) setMood(HAPPY);
-  } else if (p == "LS" || p == "LL" || p == "SL") {
-    queueReply(p == "LS" ? "miss" : p == "LL" ? "call" : "busy");
-    if (screen == EYES) setMood(HAPPY);
-  } else if (p == "SLS") {
-    screen = DAYS;
-  } else if (p == "SSS" && screen == EYES) {
-    setMood(ANGRY);
-  } else if (p == "S") {
-    if (screen == EYES) setMood(HAPPY);
-    else if (screen == CLOCK) screen = WEATHER;
-    else if (screen == TIMER) screen = CLOCK;
-  } else if (p == "SSS" && screen == CLOCK) {
-    screen = TIMER;                      // extra Desk Buddy focus timer shortcut
-  } else if (p == "L" && screen == TIMER) {
-    timerOn = !timerOn;
-    focusStart = millis();
+void openNote() {
+  screen = SECRET;
+  secretAt = millis();
+  xSemaphoreTake(lock, portMAX_DELAY);
+  if (unread) { unread = false; readId = messageId; }
+  xSemaphoreGive(lock);
+}
+
+void choose(int item) {
+  screen = EYES;
+  screenAt = millis();
+  switch (item) {
+    case M_NOTE:    openNote(); break;
+    case M_MISS:    queueReply("miss"); break;
+    case M_CALL:    queueReply("call"); break;
+    case M_NOCALL:  queueReply("busy"); break;
+    case M_DAYS:    screen = DAYS; break;
+    case M_CLOCK:   screen = CLOCK; break;
+    case M_WEATHER: screen = WEATHER; break;
+    case M_FOCUS:
+      timerOn = !timerOn;
+      focusStart = millis();
+      if (timerOn) screen = TIMER;
+      break;
   }
-  if (screen != EYES) screenAt = millis();
+}
+
+void onTap() {
+  unsigned long now = millis();
+  if (reminding) { reminding = false; return; }
+  if (screen == MENU) {
+    menuIndex = (menuIndex + 1) % M_COUNT;
+    menuAt = now;
+  } else if (screen == EYES) {
+    tapCount = now - lastTapAt < QUICK_TAP_MS ? tapCount + 1 : 1;
+    lastTapAt = now;
+    setMood(tapCount >= 3 ? ANGRY : HAPPY);
+  } else {
+    hide();                              // clock, weather and timer go back to the face
+  }
+}
+
+void onHold() {
+  if (reminding) { reminding = false; return; }
+  if (screen == MENU) {
+    choose(menuIndex);
+  } else {
+    screen = MENU;
+    menuIndex = 0;
+    menuAt = millis();
+    setMood(NORMAL);
+  }
 }
 
 void readTouch() {
@@ -222,27 +248,13 @@ void readTouch() {
     lastTouchAt = now;
     if (screen == SECRET || screen == DAYS) { hide(); ignoreRelease = true; }   // any touch hides
   }
-  if (down && !ignoreRelease && screen != SECRET && screen != DAYS && now - downAt >= FACE_MENU_HOLD_MS) {
-    screen = (screen == EYES) ? CLOCK : EYES;
-    screenAt = now;
-    if (screen == EYES) setMood(NORMAL);
-    pattern = "";
-    ignoreRelease = true;
-  }
-  if (down && !ignoreRelease && now - downAt >= HIDE_HOLD_MS) {
-    hide();
+  if (down && !ignoreRelease && now - downAt >= HOLD_MS) {
+    onHold();                            // acts while still held, so she knows when to let go
     ignoreRelease = true;
   }
   if (!down && wasDown) {
-    if (!ignoreRelease && now - downAt > 30) {
-      pattern += (now - downAt >= LONG_MS) ? 'L' : 'S';
-      upAt = now;
-    }
+    if (!ignoreRelease && now - downAt > 30) onTap();
     ignoreRelease = false;
-  }
-  if (!down && pattern.length() && now - upAt > GAP_MS) {
-    handlePattern(pattern);
-    pattern = "";
   }
   wasDown = down;
 }
@@ -360,6 +372,18 @@ void drawArt() {
   }
 }
 
+void drawMenu() {
+  const char* labels[M_COUNT] = { unread ? "Note *" : "Note", "Miss you", "Call me", "Don't call me",
+    "Our days", "Clock", "Weather", timerOn ? "Stop focus" : "Focus", "Close" };
+  char place[8];
+  snprintf(place, sizeof place, "%d/%d", menuIndex + 1, (int)M_COUNT);
+  oled.setFont(u8g2_font_5x8_tr);
+  centre(place, 9);
+  centre("tap: next   hold: ok", 62);
+  oled.setFont(u8g2_font_7x14B_tr);
+  centre(labels[menuIndex], 37);
+}
+
 void drawClock(const tm& t, bool synced) {
   char hm[6] = "--:--", date[20] = "connecting...";
   if (synced) {
@@ -452,6 +476,7 @@ void draw() {
   if (reminding && now - remindAt > REMIND_MS) reminding = false;
   if (screen == SECRET && now - secretAt > REVEAL_MS) hide();
   if (screen == DAYS && now - screenAt >= 10000) hide();
+  if (screen == MENU && now - menuAt >= MENU_IDLE_MS) hide();
   if (screen == EYES) {
     if ((mood == HAPPY || mood == ANGRY) && now - moodAt >= 5000) setMood(NORMAL);
     else if (mood == SAD && now - moodAt >= 20000) { setMood(NORMAL); lastTouchAt = now; }
@@ -466,6 +491,7 @@ void draw() {
     centre("your little companion", 53);
   } else if (screen == SECRET) drawSecret(t, synced);
   else if (screen == DAYS) drawDays(t, synced);
+  else if (screen == MENU && !reminding) drawMenu();
   else if (reminding) {
     oled.setFont(u8g2_font_7x14B_tr);
     centre(remindText, 36);
@@ -477,7 +503,7 @@ void draw() {
     oled.setFont(u8g2_font_logisoso32_tn);
     centre(s, 44);
     oled.setFont(u8g2_font_6x10_tr);
-    centre(timerOn ? "focus" : "hold to start", 60);
+    centre(timerOn ? "focus" : "done", 60);
   } else if (screen == WEATHER) drawWeather();
   else drawClock(t, synced);
   oled.sendBuffer();

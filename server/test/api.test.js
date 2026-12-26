@@ -109,6 +109,12 @@ test('one alert when she opens a note, without its text', async () => {
   assert.deepEqual(s.alerts, ['Desk Buddy: she opened your note']);
 });
 
+test('removed or unknown replies are refused', async () => {
+  for (const kind of ['love', 'nonsense', undefined]) {
+    assert.equal((await s.device('/api/device/tap', { kind })).status, 400);
+  }
+});
+
 test('simulator taps alert as tests and are not saved as her replies', async () => {
   const before = (await s.sender('/api/status')).taps;
   s.alerts.length = 0;

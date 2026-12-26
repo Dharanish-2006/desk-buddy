@@ -50,7 +50,7 @@ The server also serves the Desk Buddy case preview and STL files for the interac
 
 ## 2. Telegram phone alert
 
-On the real device, two quick taps send the configured Telegram message. In the Render service environment set:
+On the real device, choosing a reply in the menu sends a Telegram message. In the Render service environment set:
 
 - `TELEGRAM_BOT_TOKEN`
 - `TELEGRAM_CHAT_ID`
@@ -90,34 +90,26 @@ Enter the home Wi‑Fi and choose a supported weather city. The setup page can u
 
 ## 5. Touch controls
 
-| Screen / gesture | Action |
+There are only two actions: **tap**, and **hold** for about 1 second.
+
+| Action | What happens |
 |---|---|
-| Eyes · one tap | Happy for 5 seconds |
-| Eyes · two quick taps | Send a Telegram “thinking of you” alert |
-| Eyes · three quick taps | Angry for 5 seconds |
-| Eyes · no touch for 60 seconds | Sad/tired eyes for 20 seconds, then Normal |
-| Hold for 5 seconds from eyes | Open the clock |
-| Clock · one tap | Open weather |
-| Clock · three quick taps | Open Desk Buddy’s focus timer |
-| Timer · one tap | Return to clock |
-| Timer · hold for about 1 second | Start or stop a 25-minute focus session |
-| Tap · tap · hold about 1 second | Reveal the newest private note |
+| Hold | Open the menu |
+| Tap in the menu | Next item |
+| Hold in the menu | Choose it |
+| Tap on the face | Happy for 5 seconds (three quick taps: angry) |
+| Tap on the clock, weather or timer | Back to the face |
 | Any touch while a note is open | Hide it immediately |
-| Hold · tap | Send “miss you” to Telegram |
-| Hold · hold | Send “call me when you can” |
-| Tap · hold | Send “busy right now, later” |
-| Tap · hold · tap | Show days together and countdowns (set `ANNIV_YEAR` in `config.h`) |
+| No touch for 60 seconds | Sad eyes for 20 seconds, then Normal |
 
-Moods return to Normal after their display time. The normal eyes blink and wander. Clock and weather screens return to the face after 10 seconds without interaction.
-
-A "hold" is about 1 second. Replies make the eyes look happy and show no text.
+Menu items, in order: **Note**, **Miss you**, **Call me**, **Don't call me**, **Our days**, **Clock**, **Weather**, **Focus**, **Close**. So hold, hold opens the note. The menu closes by itself after 10 seconds. **Our days** needs `ANNIV_YEAR` in `config.h` for the day count. **Focus** starts or stops a 25-minute timer.
 
 ## Phone version (no hardware needed)
 
 Open `https://<your-app>.onrender.com/pocket` on her phone and add it to the home screen. It looks and works like a plain clock named "Clock".
 
-1. Hold the screen for 5 seconds to open setup. Enter the `DEVICE_KEY` and, optionally, your start date.
-2. One tap shows blinking eyes for 10 seconds. Otherwise use the same gestures as the device: tap · tap · hold for the note, and so on. A faint dot means a new note.
+1. Hold the screen for about 1 second, choose **Settings**, then enter the `DEVICE_KEY` and, optionally, your start date.
+2. One tap shows blinking eyes for 10 seconds. Holding opens the menu: **Note**, **Miss you**, **Call me**, **Don't call me**, **Our days**. A faint dot means a new note.
 3. A touch, leaving the app, or 15 seconds hides the note again. Notes are not saved on the phone.
 
 The key stays in that phone's browser, so share it only with her. The browser may show the site address during installation.
@@ -128,7 +120,7 @@ The eyes and touch interactions keep working without internet. The clock keeps i
 
 ## 7. Private notes
 
-Messages sent from the site stay in the Neon history with their opened status. The OLED shows the newest note after the hidden touch pattern, displays a heart for three seconds, and hides the note after 15 seconds. Touching the sensor hides it sooner. Long notes turn to a second page. Previewing in the website simulator does not mark a note as seen. The screen is English only, so emoji are rejected (use a drawing). The screen gives a tiny dot when there is an unread note.
+Messages sent from the site stay in the Neon history with their opened status. The OLED shows the newest note when it is chosen from the hidden menu, displays a heart for three seconds, and hides the note after 15 seconds. Touching the sensor hides it sooner. Long notes turn to a second page. Previewing in the website simulator does not mark a note as seen. The screen is English only, so emoji are rejected (use a drawing). The screen gives a tiny dot when there is an unread note.
 
 Until she opens a note, you can **Edit** or **Delete** it from the list on the Write tab. The device picks up the change within about 15 seconds.
 
@@ -147,7 +139,7 @@ The tests start their own server with temporary storage and ignore `.env`. Brows
 - [ ] Clock and date are correct
 - [ ] Setup hotspot accepts the home 2.4 GHz Wi‑Fi
 - [ ] Weather shows the chosen location
-- [ ] Single, double and triple taps work
+- [ ] Tap and hold work, and the menu opens
 - [ ] Hidden note arrives and can be hidden immediately
-- [ ] Telegram alert arrives on two quick taps
+- [ ] Telegram alert arrives when a reply is chosen
 - [ ] Test runs without freezing

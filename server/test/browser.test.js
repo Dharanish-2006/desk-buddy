@@ -32,7 +32,7 @@ test('website: previewing a note does not mark it as seen', { skip }, async () =
   const id = await post('for her eyes');
   const page = await open('/', 'desk-buddy-sender-key', SENDER);
   await page.waitForSelector('#history article');
-  await page.evaluate(() => applyPattern('SSL'));
+  await page.evaluate(() => { simHold(); simHold(); });
   await page.waitForTimeout(3600);
   assert.match(await page.innerText('#screen'), /for her eyes/);
   assert.equal((await s.note(id)).read, false);
@@ -92,12 +92,30 @@ const leave = (page) => page.evaluate(() => {
   document.dispatchEvent(new Event('visibilitychange'));
 });
 
+const hold = async (page) => {
+  await page.mouse.move(100, 100);
+  await page.mouse.down();
+  await page.waitForSelector('#menu', { state: 'visible' });
+  await page.mouse.up();
+};
+const pick = async (page, item) => { await hold(page); await page.click(`[data-do="${item}"]`); };
+
+test('website: hold opens the menu, tap moves, hold chooses', { skip }, async () => {
+  const page = await open('/', 'desk-buddy-sender-key', SENDER);
+  await page.goto(s.url + '/#preview');
+  await page.evaluate(() => { state.screen = 'EYES'; simHold(); simTap(); });
+  assert.match(await page.innerText('#screen'), /Miss you/);
+  await page.evaluate(() => simHold());
+  assert.equal(await page.evaluate(() => state.mood), 'HAPPY');
+  await page.close();
+});
+
 test('phone: leaving or touching while a note loads shows nothing', { skip }, async () => {
   const id = await post('private words');
   for (const interrupt of [leave, (page) => page.mouse.click(100, 100)]) {
     const page = await open('/pocket', 'pocket-key', DEVICE);
     await page.route('**/api/device/inbox', async (r) => { await new Promise((done) => setTimeout(done, 1500)); await r.continue(); });
-    await page.evaluate(() => { run('SSL'); });
+    await pick(page, 'note');
     await page.waitForTimeout(300);
     await interrupt(page);
     await page.waitForTimeout(2000);
@@ -107,45 +125,44 @@ test('phone: leaving or touching while a note loads shows nothing', { skip }, as
   }
 });
 
-test('phone: opens the note, and reports a wrong key', { skip }, async () => {
+test('phone: opens the note from the menu, and reports a wrong key', { skip }, async () => {
   const id = await post('hello you');
   const page = await open('/pocket', 'pocket-key', DEVICE);
-  await page.evaluate(() => run('SSL'));
+  await pick(page, 'note');
+  await page.waitForSelector('#note', { state: 'visible' });
   assert.match(await page.innerText('#note'), /hello you/);
   await page.waitForTimeout(300);
   assert.equal((await s.note(id)).read, true);
-  await page.evaluate(() => { hide(); localStorage.setItem('pocket-key', 'wrong-key-123456'); return run('SSL'); });
-  assert.match(await page.innerText('#mark'), /wrong key/);
+  await page.evaluate(() => { hide(); localStorage.setItem('pocket-key', 'wrong-key-123456'); });
+  await pick(page, 'note');
+  await page.waitForSelector('#mark:has-text("wrong key")');
   assert.equal(await page.isVisible('#note'), false);
   await page.close();
 });
 
-test('phone: one tap shows the eyes, replies still work, and they go away', { skip }, async () => {
+test('phone: menu replies are sent, and setup is in the menu', { skip }, async () => {
   const page = await open('/pocket', 'pocket-key', DEVICE);
-  const tap = () => page.mouse.click(100, 100);
-  await tap();
+  for (const kind of ['miss', 'call', 'busy']) {
+    await pick(page, kind);
+    await page.waitForSelector('#eyes.happy');
+    assert.equal((await s.sender('/api/status')).taps[0].kind, kind);
+    await page.evaluate(() => hide());
+  }
+  await pick(page, 'settings');
+  assert.equal(await page.isVisible('#setup'), true);
+  await page.close();
+});
+
+test('phone: tap shows the eyes, and leaving closes eyes and menu', { skip }, async () => {
+  const page = await open('/pocket', 'pocket-key', DEVICE);
+  await page.mouse.click(100, 100);
   await page.waitForSelector('#eyes', { state: 'visible' });
-  assert.equal(await page.isVisible('#clock'), false);
-  assert.equal(await page.isVisible('#note'), false);
-  await tap();
-  await tap();
+  await page.mouse.click(100, 100);
   await page.waitForSelector('#eyes.happy');
-  assert.equal((await s.sender('/api/status')).taps[0].kind, 'love');
+  await hold(page);
   await leave(page);
+  assert.equal(await page.isVisible('#menu'), false);
   assert.equal(await page.isVisible('#eyes'), false);
-  assert.equal(await page.isVisible('#clock'), true);
-  await page.close();
-});
-
-test('phone: the eyes close by themselves and make way for a note', { skip }, async () => {
-  await post('behind the eyes');
-  const page = await open('/pocket', 'pocket-key', DEVICE);
-  await page.evaluate(() => run('S'));
-  await page.evaluate(() => run('SSL'));
-  assert.equal(await page.isVisible('#eyes'), false);
-  assert.match(await page.innerText('#note'), /behind the eyes/);
-  await page.evaluate(() => { hide(); run('S'); });
-  await page.waitForSelector('#eyes', { state: 'hidden', timeout: 12000 });
   assert.equal(await page.isVisible('#clock'), true);
   await page.close();
 });
