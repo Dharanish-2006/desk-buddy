@@ -12,5 +12,9 @@
 
 #define WATER_EVERY_MIN 45
 
+// Screen: only change these if the picture is wrong.
+// #define SCREEN_ROTATION 2         // picture upside down
+// #define SCREEN_SPI_MODE SPI_MODE0 // screen stays blank and yours has a CS pin tied to GND
+
 // Uncomment only when running in the Wokwi simulator (skips the Wi-Fi setup hotspot).
 // #define WOKWI_SIM

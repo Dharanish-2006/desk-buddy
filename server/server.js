@@ -172,7 +172,7 @@ const markRead = async (item) => {
   await pool.query('UPDATE desk_buddy_messages SET is_read = TRUE, read_at = $2 WHERE id = $1', [item.id, item.readAt]);
 };
 
-// The OLED font is ASCII only, so swap what phone keyboards add for plain characters.
+// The screen font is ASCII only, so swap what phone keyboards add for plain characters.
 const plainText = (value) => String(value || '')
   .replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').replace(/[\u2013\u2014]/g, '-')
   .normalize('NFKD').replace(/[\u0300-\u036f]/g, '')

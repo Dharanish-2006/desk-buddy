@@ -3,20 +3,51 @@
 #include <HTTPClient.h>
 #include <WiFiManager.h>
 #include <ArduinoJson.h>
-#include <U8g2lib.h>
+#include <SPI.h>
+#include <Adafruit_GFX.h>
+#include <Fonts/FreeSans9pt7b.h>
+#include <Fonts/FreeSans12pt7b.h>
+#include <Fonts/FreeSansBold18pt7b.h>
 #include <Preferences.h>
 #include <time.h>
 #include "config.h"
+#ifdef WOKWI_SIM
+#include <Adafruit_ILI9341.h>   // the simulator has no ST7789, so it uses this bigger screen
+#else
+#include <Adafruit_ST7789.h>
+#endif
+#ifndef SCREEN_ROTATION
+#define SCREEN_ROTATION 0       // 2 turns the picture upside down
+#endif
+#ifndef SCREEN_SPI_MODE
+#define SCREEN_SPI_MODE SPI_MODE3   // 7-pin modules (no CS pin) need mode 3
+#endif
 #ifndef ANNIV_YEAR
 #define ANNIV_YEAR 0            // 0 = no days-together count, only countdowns
 #endif
 
-const int PIN_SDA = 5, PIN_SCL = 6, PIN_TOUCH = 4;
+// Screen: SCL -> GPIO6, SDA -> GPIO7, DC -> GPIO3, RES -> GPIO10. Touch -> GPIO4.
+const int PIN_SCK = 6, PIN_MOSI = 7, PIN_DC = 3, PIN_TOUCH = 4;
 const unsigned long HOLD_MS = 600, QUICK_TAP_MS = 700, MENU_IDLE_MS = 10000;
 const unsigned long REVEAL_MS = 15000, REMIND_MS = 20000, TIMER_MS = 25UL * 60 * 1000;
 const unsigned long WEATHER_EVERY_MS = 10UL * 60 * 1000;
 
-U8G2_SSD1306_128X64_NONAME_F_HW_I2C oled(U8G2_R0, U8X8_PIN_NONE, PIN_SCL, PIN_SDA);
+#ifdef WOKWI_SIM
+Adafruit_ILI9341 tft(10 /*CS*/, PIN_DC);
+const int SCREEN_Y = 40;        // centre the square picture on the 240x320 panel
+#else
+Adafruit_ST7789 tft(-1 /*no CS pin*/, PIN_DC, 10 /*RES*/);
+const int SCREEN_Y = 0;
+#endif
+// One byte per pixel (a palette number): 57 KB, half of what full colour would need.
+GFXcanvas8 gfx(240, 240);
+
+enum Colour : uint8_t { C_BLACK, C_TEXT, C_EYE, C_PINK, C_HEART, C_ANGRY, C_SAD, C_GREY, C_AMBER, C_PANEL };
+// 0xRRGGBB to the screen's 16-bit format. (A macro on purpose: a function up here
+// would make the Arduino builder declare the others before their types exist.)
+#define rgb(c) (uint16_t)((((c) >> 8) & 0xF800) | (((c) >> 5) & 0x07E0) | (((c) >> 3) & 0x001F))
+const uint16_t PALETTE[] = { rgb(0x000000), rgb(0xFFE3EC), rgb(0x7FD8FF), rgb(0xFF8FB3), rgb(0xFF5C8A),
+  rgb(0xFF6B4A), rgb(0x5B8DEF), rgb(0x8A8F98), rgb(0xFFC857), rgb(0x2A2F3A) };
 
 enum Screen { EYES, CLOCK, WEATHER, TIMER, SECRET, DAYS, MENU };
 // The one menu: hold to open, tap for the next item, hold to choose it.
@@ -260,14 +291,78 @@ void readTouch() {
 }
 
 // ---------- drawing ----------
-void centre(const char* s, int y) {
-  oled.drawStr((128 - oled.getStrWidth(s)) / 2, y, s);
+// Sends the picture to the screen, only when it changed, so nothing flickers.
+void present() {
+  static uint32_t shownHash = 0;
+  const uint8_t* px = gfx.getBuffer();
+  uint32_t hash = 2166136261u;
+  for (int i = 0; i < 240 * 240; i++) hash = (hash ^ px[i]) * 16777619u;
+  if (hash == shownHash) return;
+  shownHash = hash;
+  static uint16_t line[240];
+  tft.startWrite();
+  tft.setAddrWindow(0, SCREEN_Y, 240, 240);
+  for (int y = 0; y < 240; y++) {
+    for (int x = 0; x < 240; x++) line[x] = PALETTE[px[y * 240 + x]];
+    tft.writePixels(line, 240);
+  }
+  tft.endWrite();
 }
 
-void heart(int x, int y, int r) {
-  oled.drawDisc(x - r, y, r);
-  oled.drawDisc(x + r, y, r);
-  oled.drawTriangle(x - 2 * r, y + 1, x + 2 * r + 1, y + 1, x, y + 2 * r + 2);
+// Text centred on the screen; y is the baseline.
+void centre(const char* s, int y, uint8_t colour = C_TEXT, const GFXfont* font = &FreeSans12pt7b) {
+  int16_t x1, y1;
+  uint16_t w, h;
+  gfx.setFont(font);
+  gfx.setTextColor(colour);
+  gfx.getTextBounds(s, 0, y, &x1, &y1, &w, &h);
+  gfx.setCursor((240 - (int)w) / 2 - x1, y);
+  gfx.print(s);
+}
+
+int textWidth(const String& s) {
+  int16_t x1, y1;
+  uint16_t w, h;
+  gfx.getTextBounds(s, 0, 100, &x1, &y1, &w, &h);
+  return w;
+}
+
+void thickLine(int x0, int y0, int x1, int y1, int r, uint8_t colour) {
+  int steps = max(abs(x1 - x0), abs(y1 - y0));
+  for (int i = 0; i <= steps; i++)
+    gfx.fillCircle(x0 + (x1 - x0) * i / max(steps, 1), y0 + (y1 - y0) * i / max(steps, 1), r, colour);
+}
+
+void heart(int x, int y, int r, uint8_t colour = C_HEART) {
+  gfx.fillCircle(x - r, y, r, colour);
+  gfx.fillCircle(x + r, y, r, colour);
+  gfx.fillTriangle(x - 2 * r, y + r / 4, x + 2 * r, y + r / 4, x, y + 2 * r + r / 3, colour);
+  gfx.fillRect(x - r, y, 2 * r + 1, r / 2, colour);
+}
+
+// Big rounded digits for the clock and timer: "12:45" style, 224 pixels wide.
+void bigTime(const char* s, int y, uint8_t colour) {
+  // segments a..g, one bit each
+  static const uint8_t SEGMENTS[10] = { 0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F };
+  const int W = 44, H = 84, T = 10, R = 4, M = (H - T) / 2;
+  int x = 8;
+  for (const char* c = s; *c; c++) {
+    if (*c == ':') {
+      gfx.fillCircle(x + 7, y + 26, 6, colour);
+      gfx.fillCircle(x + 7, y + 58, 6, colour);
+      x += 22;
+      continue;
+    }
+    uint8_t on = (*c >= '0' && *c <= '9') ? SEGMENTS[*c - '0'] : 0x40;   // anything else is a dash
+    if (on & 0x01) gfx.fillRoundRect(x, y, W, T, R, colour);
+    if (on & 0x02) gfx.fillRoundRect(x + W - T, y, T, M + T, R, colour);
+    if (on & 0x04) gfx.fillRoundRect(x + W - T, y + M, T, H - M, R, colour);
+    if (on & 0x08) gfx.fillRoundRect(x, y + H - T, W, T, R, colour);
+    if (on & 0x10) gfx.fillRoundRect(x, y + M, T, H - M, R, colour);
+    if (on & 0x20) gfx.fillRoundRect(x, y, T, M + T, R, colour);
+    if (on & 0x40) gfx.fillRoundRect(x, y + M, W, T, R, colour);
+    x += W + 8;
+  }
 }
 
 void drawEyes() {
@@ -282,85 +377,106 @@ void drawEyes() {
     gazeY = (int)(esp_random() % 5) - 2;
     nextGazeAt = now + 1500 + (esp_random() % 2400);
   }
-  oled.setFont(u8g2_font_6x10_tr);
   if (now < blinkUntil) {
-    oled.drawLine(20, 31, 57, 31); oled.drawLine(71, 31, 108, 31);
+    thickLine(30, 110, 104, 110, 4, C_EYE);
+    thickLine(136, 110, 210, 110, 4, C_EYE);
   } else if (mood == HAPPY) {
-    oled.drawLine(22, 32, 38, 22); oled.drawLine(38, 22, 56, 32);
-    oled.drawLine(72, 32, 90, 22); oled.drawLine(90, 22, 106, 32);
+    thickLine(32, 122, 66, 92, 8, C_PINK);  thickLine(66, 92, 100, 122, 8, C_PINK);
+    thickLine(140, 122, 174, 92, 8, C_PINK); thickLine(174, 92, 208, 122, 8, C_PINK);
+    heart(120, 160, 7);
   } else {
-    int lid = mood == SAD ? 12 : mood == ANGRY ? 18 : 29;
-    int y = mood == SAD ? 22 : 14;
-    int pupilY = mood == SAD ? 37 : mood == ANGRY ? 29 : 30;
-    int pupilX = mood == ANGRY ? 0 : gazeX;
-    oled.drawRBox(17, y, 42, lid, 9); oled.drawRBox(69, y, 42, lid, 9);
-    oled.setDrawColor(0);
-    oled.drawDisc(38 + pupilX, pupilY + gazeY, 6); oled.drawDisc(90 + pupilX, pupilY + gazeY, 6);
-    oled.setDrawColor(1);
+    uint8_t colour = mood == ANGRY ? C_ANGRY : mood == SAD ? C_SAD : C_EYE;
+    gfx.fillRoundRect(26, 62, 82, 100, 28, colour);
+    gfx.fillRoundRect(132, 62, 82, 100, 28, colour);
+    int px = (mood == ANGRY ? 0 : gazeX * 3), py = (mood == SAD ? 16 : 0) + gazeY * 3;
+    gfx.fillCircle(67 + px, 116 + py, 15, C_BLACK);
+    gfx.fillCircle(173 + px, 116 + py, 15, C_BLACK);
+    gfx.fillCircle(72 + px, 110 + py, 4, C_TEXT);
+    gfx.fillCircle(178 + px, 110 + py, 4, C_TEXT);
+    // eyelids: black wedges over the top of each eye
     if (mood == ANGRY) {
-      oled.drawLine(17, 12, 57, 23); oled.drawLine(111, 12, 71, 23);
+      gfx.fillTriangle(26, 61, 108, 61, 108, 108, C_BLACK);
+      gfx.fillTriangle(132, 61, 214, 61, 132, 108, C_BLACK);
     } else if (mood == SAD) {
-      oled.drawLine(17, 18, 57, 27); oled.drawLine(111, 18, 71, 27);
+      gfx.fillTriangle(26, 61, 108, 61, 26, 108, C_BLACK);
+      gfx.fillTriangle(132, 61, 214, 61, 214, 108, C_BLACK);
     }
   }
-  oled.setFont(u8g2_font_5x8_tr);
   const char* face = mood == HAPPY ? "Happy" : mood == ANGRY ? "Angry" : mood == SAD ? "Sad" : "Normal";
-  String status = String(face) + "  " + (WiFi.status() == WL_CONNECTED ? "Online" : "Offline");
-  centre(status.c_str(), 62);
+  String status = String(face) + "   " + (WiFi.status() == WL_CONNECTED ? "Online" : "Offline");
+  centre(status.c_str(), 222, C_GREY, &FreeSans9pt7b);
+}
+
+void weatherIcon(int code, int x, int y) {
+  if (code <= 1) {                       // sun
+    for (int i = 0; i < 8; i++) {
+      float a = i * PI / 4;
+      thickLine(x + cos(a) * 20, y + sin(a) * 20, x + cos(a) * 27, y + sin(a) * 27, 2, C_AMBER);
+    }
+    gfx.fillCircle(x, y, 14, C_AMBER);
+    return;
+  }
+  gfx.fillCircle(x - 14, y + 4, 13, C_GREY);
+  gfx.fillCircle(x + 3, y - 4, 19, C_GREY);
+  gfx.fillCircle(x + 20, y + 5, 12, C_GREY);
+  gfx.fillRect(x - 14, y + 5, 35, 13, C_GREY);
+  if (code >= 51)                        // drizzle, rain, snow or storm
+    for (int i = -1; i <= 1; i++) thickLine(x + i * 15 + 3, y + 23, x + i * 15 - 2, y + 31, 2, code >= 95 ? C_AMBER : C_EYE);
 }
 
 void drawWeather() {
-  oled.setFont(u8g2_font_6x10_tr);
-  centre("WEATHER", 11);
+  centre("WEATHER", 28, C_GREY, &FreeSans9pt7b);
   if (WiFi.status() != WL_CONNECTED) {
-    oled.setFont(u8g2_font_7x14B_tr);
-    centre("OFFLINE", 34);
-    oled.setFont(u8g2_font_5x8_tr);
-    centre("No internet connection", 53);
+    centre("OFFLINE", 118, C_ANGRY, &FreeSansBold18pt7b);
+    centre("No internet", 160, C_GREY);
     return;
   }
   xSemaphoreTake(lock, portMAX_DELAY);   // the network task writes these
   bool ready = weatherReady;
   float t = temperature, h = humidity, w = windSpeed;
+  int code = weatherCode;
   String sky = weatherText;
   xSemaphoreGive(lock);
   if (!ready) {
-    centre("Loading forecast...", 34);
+    centre("Loading...", 124);
     return;
   }
   char temp[16], humid[24], wind[24];
   snprintf(temp, sizeof(temp), "%.1f C", t);
   snprintf(humid, sizeof(humid), "Humidity %.0f%%", h);
   snprintf(wind, sizeof(wind), "Wind %.0f km/h", w);
-  oled.setFont(u8g2_font_7x14B_tr);
-  centre(temp, 30);
-  oled.setFont(u8g2_font_6x10_tr);
-  centre(sky.c_str(), 44);
-  oled.setFont(u8g2_font_5x8_tr);
-  centre(humid, 54);
-  centre(wind, 63);
+  weatherIcon(code, 120, 68);
+  centre(temp, 138, C_TEXT, &FreeSansBold18pt7b);
+  centre(sky.c_str(), 170, C_AMBER);
+  centre(humid, 200, C_GREY, &FreeSans9pt7b);
+  centre(wind, 224, C_GREY, &FreeSans9pt7b);
 }
 
-// ASCII text, 21 characters a line, 4 lines a page. Longer notes turn the page every 4 seconds.
+// Word-wraps to the screen width, 6 lines a page. Longer notes turn the page every 4 seconds.
 void wrapped(const String& text, unsigned long elapsed) {
-  String rest = text, lines[12];
+  const int MAX_LINES = 36, PER_PAGE = 6, WIDTH = 220;
+  static String lines[MAX_LINES];
+  gfx.setFont(&FreeSans12pt7b);
+  String rest = text;
   int count = 0;
-  while (count < 12 && rest.length()) {
-    int cut = rest.length();
-    if (cut > 21) {
-      cut = rest.lastIndexOf(' ', 21);
-      if (cut <= 0) cut = 21;
+  while (count < MAX_LINES && rest.length()) {
+    int fit = 1;                                      // characters that fit on this line
+    while (fit < (int)rest.length() && textWidth(rest.substring(0, fit + 1)) <= WIDTH) fit++;
+    int cut = fit;
+    if (cut < (int)rest.length()) {
+      int space = rest.lastIndexOf(' ', fit);
+      if (space > 0) cut = space;
     }
     lines[count++] = rest.substring(0, cut);
     rest = rest.substring(cut);
     rest.trim();
   }
-  int pages = (count + 3) / 4;
-  int first = pages > 1 ? (int)((elapsed / 4000) % pages) * 4 : 0;
-  for (int i = 0; i < 4 && first + i < count; i++) oled.drawStr(0, 26 + i * 12, lines[first + i].c_str());
+  int pages = (count + PER_PAGE - 1) / PER_PAGE;
+  int first = pages > 1 ? (int)((elapsed / 4000) % pages) * PER_PAGE : 0;
+  for (int i = 0; i < PER_PAGE && first + i < count; i++) centre(lines[first + i].c_str(), 78 + i * 29);
 }
 
-// Draws the current frame scaled 3x (48x48) in the middle of the screen.
+// Draws the current 16x16 frame scaled 11x in the middle of the screen.
 void drawArt() {
   int frames = art.length() / 64;
   if (frames < 1) return;
@@ -368,20 +484,21 @@ void drawArt() {
   for (int y = 0; y < 16; y++) {
     uint16_t row = strtoul(art.substring(start + y * 4, start + y * 4 + 4).c_str(), nullptr, 16);
     for (int x = 0; x < 16; x++)
-      if (row & (0x8000 >> x)) oled.drawBox(40 + x * 3, 8 + y * 3, 3, 3);
+      if (row & (0x8000 >> x)) gfx.fillRect(32 + x * 11, 32 + y * 11, 11, 11, C_HEART);
   }
 }
 
+// All items at once, the chosen one highlighted.
 void drawMenu() {
   const char* labels[M_COUNT] = { unread ? "Note *" : "Note", "Miss you", "Call me", "Don't call me",
     "Our days", "Clock", "Weather", timerOn ? "Stop focus" : "Focus", "Close" };
-  char place[8];
-  snprintf(place, sizeof place, "%d/%d", menuIndex + 1, (int)M_COUNT);
-  oled.setFont(u8g2_font_5x8_tr);
-  centre(place, 9);
-  centre("tap: next   hold: ok", 62);
-  oled.setFont(u8g2_font_7x14B_tr);
-  centre(labels[menuIndex], 37);
+  for (int i = 0; i < M_COUNT; i++) {
+    int top = 1 + i * 24;
+    bool chosen = i == menuIndex;
+    if (chosen) gfx.fillRoundRect(24, top, 192, 24, 8, C_PINK);
+    centre(labels[i], top + 18, chosen ? C_BLACK : C_TEXT);
+  }
+  centre("tap: next   hold: ok", 235, C_GREY, &FreeSans9pt7b);
 }
 
 void drawClock(const tm& t, bool synced) {
@@ -390,30 +507,27 @@ void drawClock(const tm& t, bool synced) {
     strftime(hm, sizeof hm, "%H:%M", &t);
     strftime(date, sizeof date, "%a %d %b", &t);
   }
-  oled.setFont(u8g2_font_logisoso32_tn);
-  centre(hm, 40);
-  oled.setFont(u8g2_font_6x10_tr);
-  centre(date, 58);
-  if (unread) oled.drawPixel(127, 63);   // the only hint: one tiny dot
+  bigTime(hm, 62, C_TEXT);
+  centre(date, 190, C_EYE);
+  if (unread) gfx.fillCircle(233, 233, 2, C_PINK);   // the only hint: one tiny dot
 }
 
 void drawSecret(const tm& t, bool synced) {
-  oled.setFont(u8g2_font_6x10_tr);
   int beat = (millis() / 400) % 2;
   unsigned long shown = millis() - secretAt;
   bool anniv = synced && t.tm_mon + 1 == ANNIV_MONTH && t.tm_mday == ANNIV_DAY;
   bool bday  = synced && t.tm_mon + 1 == BDAY_MONTH && t.tm_mday == BDAY_DAY;
   if (shown < 3000) {
-    heart(64, 24, 10 + beat * 2);
-    if (anniv) centre("Happy anniversary", 62);
-    else if (bday) centre("Happy birthday", 62);
+    heart(120, 80, 36 + beat * 6);
+    if (anniv) centre("Happy anniversary", 218, C_PINK);
+    else if (bday) centre("Happy birthday", 218, C_PINK);
     return;
   }
   xSemaphoreTake(lock, portMAX_DELAY);
   if (art.length() && (!message.length() || shown < 7000)) {
     drawArt();                       // drawing first, then the words
   } else {
-    heart(64, 4, 3 + beat);
+    heart(120, 24, 10 + beat * 2);
     wrapped(message.length() ? message : String("Missing you"), shown - (art.length() ? 7000 : 3000));
   }
   xSemaphoreGive(lock);
@@ -432,24 +546,23 @@ int daysUntil(const tm& t, int month, int day) {
 }
 
 void drawDays(const tm& t, bool synced) {
-  oled.setFont(u8g2_font_6x10_tr);
-  if (!synced) { centre("Waiting for time", 36); return; }
+  if (!synced) { centre("Waiting for time", 124); return; }
   char line[24];
+  heart(120, 34, 11);
   if (ANNIV_YEAR > 0) {
     tm start = {}, today = {};
     start.tm_year = ANNIV_YEAR - 1900; start.tm_mon = ANNIV_MONTH - 1; start.tm_mday = ANNIV_DAY;
     today.tm_year = t.tm_year; today.tm_mon = t.tm_mon; today.tm_mday = t.tm_mday;
     start.tm_hour = today.tm_hour = 12;
     long days = (long)((mktime(&today) - mktime(&start)) / 86400);
-    snprintf(line, sizeof line, "%ld days of us", days < 0 ? 0L : days);
-    oled.setFont(u8g2_font_7x14B_tr);
-    centre(line, 20);
-    oled.setFont(u8g2_font_6x10_tr);
+    snprintf(line, sizeof line, "%ld", days < 0 ? 0L : days);
+    centre(line, 96, C_PINK, &FreeSansBold18pt7b);
+    centre("days of us", 124, C_PINK);
   }
   snprintf(line, sizeof line, "Anniversary in %dd", daysUntil(t, ANNIV_MONTH, ANNIV_DAY));
-  centre(line, 40);
+  centre(line, 164);
   snprintf(line, sizeof line, "Birthday in %dd", daysUntil(t, BDAY_MONTH, BDAY_DAY));
-  centre(line, 54);
+  centre(line, 200, C_AMBER);
 }
 
 void draw() {
@@ -483,30 +596,26 @@ void draw() {
     else if (mood == NORMAL && now - lastTouchAt >= 60000) setMood(SAD);
   }
 
-  oled.clearBuffer();
+  gfx.fillScreen(C_BLACK);
   if (screen == EYES && startupUntil && now < startupUntil) {
-    oled.setFont(u8g2_font_7x14B_tr);
-    centre("DESK BUDDY", 35);
-    oled.setFont(u8g2_font_5x8_tr);
-    centre("your little companion", 53);
+    centre("DESK BUDDY", 118, C_EYE, &FreeSansBold18pt7b);
+    centre("your little companion", 154, C_GREY, &FreeSans9pt7b);
   } else if (screen == SECRET) drawSecret(t, synced);
   else if (screen == DAYS) drawDays(t, synced);
   else if (screen == MENU && !reminding) drawMenu();
   else if (reminding) {
-    oled.setFont(u8g2_font_7x14B_tr);
-    centre(remindText, 36);
+    gfx.fillCircle(120, 80, 22, C_AMBER);
+    centre(remindText, 150, C_TEXT, &FreeSansBold18pt7b);
   } else if (screen == EYES) drawEyes();
   else if (screen == TIMER) {
     unsigned long left = timerOn ? (TIMER_MS - (now - focusStart)) / 1000 : TIMER_MS / 1000;
     char s[8];
     snprintf(s, sizeof s, "%02lu:%02lu", left / 60, left % 60);
-    oled.setFont(u8g2_font_logisoso32_tn);
-    centre(s, 44);
-    oled.setFont(u8g2_font_6x10_tr);
-    centre(timerOn ? "focus" : "done", 60);
+    bigTime(s, 62, C_AMBER);
+    centre(timerOn ? "focus" : "done", 190, C_GREY);
   } else if (screen == WEATHER) drawWeather();
   else drawClock(t, synced);
-  oled.sendBuffer();
+  present();
 }
 
 void setup() {
@@ -520,12 +629,20 @@ void setup() {
     for (int i = 0; i < 12; ++i) setupPassword += alphabet[esp_random() % (sizeof(alphabet) - 1)];
     preferences.putString("setupPass", setupPassword);
   }
-  oled.begin();
-  oled.setFont(u8g2_font_6x10_tr);
-  oled.clearBuffer();
-  centre("SEARCHING...", 28);
-  centre("saved Wi-Fi", 45);
-  oled.sendBuffer();
+  SPI.begin(PIN_SCK, -1, PIN_MOSI, -1);   // first, or the default pins would take the touch pin
+#ifdef WOKWI_SIM
+  tft.begin();
+#else
+  tft.init(240, 240, SCREEN_SPI_MODE);
+  tft.setSPISpeed(40000000);
+#endif
+  tft.setRotation(SCREEN_ROTATION);
+  tft.fillScreen(0);
+  gfx.setTextWrap(false);
+  gfx.fillScreen(C_BLACK);
+  centre("SEARCHING...", 112);
+  centre("saved Wi-Fi", 148, C_GREY);
+  present();
 
 #ifdef WOKWI_SIM
   WiFi.begin("Wokwi-GUEST", "", 6);   // the simulator cannot open the setup hotspot
@@ -571,14 +688,12 @@ document.addEventListener('DOMContentLoaded',function(){
 )html";
   wm.setCustomHeadElement(locationUi);
   wm.setAPCallback([](WiFiManager*) {
-    oled.clearBuffer();
-    oled.setFont(u8g2_font_6x10_tr);
-    centre("WI-FI SETUP", 12);
-    centre("DeskBuddy-Setup", 30);
-    oled.setFont(u8g2_font_5x8_tr);
-    centre(setupPassword.c_str(), 45);
-    centre("Open 192.168.4.1", 60);
-    oled.sendBuffer();
+    gfx.fillScreen(C_BLACK);
+    centre("WI-FI SETUP", 44, C_EYE, &FreeSansBold18pt7b);
+    centre("DeskBuddy-Setup", 100);
+    centre(setupPassword.c_str(), 140, C_AMBER);
+    centre("Open 192.168.4.1", 196, C_GREY);
+    present();
   });
   if (!wm.getWiFiIsSaved()) {
     wm.autoConnect("DeskBuddy-Setup", setupPassword.c_str());
@@ -586,11 +701,10 @@ document.addEventListener('DOMContentLoaded',function(){
     // A known network that is down must not hold the bot on the setup screen.
     wm.setEnableConfigPortal(false);
     if (!wm.autoConnect()) {
-      oled.clearBuffer();
-      oled.setFont(u8g2_font_6x10_tr);
-      centre("NO WI-FI", 28);
-      centre("touch for setup", 45);
-      oled.sendBuffer();
+      gfx.fillScreen(C_BLACK);
+      centre("NO WI-FI", 112, C_ANGRY, &FreeSansBold18pt7b);
+      centre("touch for setup", 156, C_GREY);
+      present();
       bool wantSetup = false;
       for (unsigned long from = millis(); !wantSetup && millis() - from < 8000; delay(20))
         wantSetup = digitalRead(PIN_TOUCH) == HIGH;

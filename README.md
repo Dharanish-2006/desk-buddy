@@ -7,7 +7,7 @@ A small Wi‑Fi desktop companion built from the Momo feature set and the Desk B
 | Part | Notes |
 |---|---|
 | ESP32-C3 SuperMini / Mini | Check the exact board pin labels |
-| 0.96" SSD1306 OLED, I²C, 128×64 | 4 pins |
+| 1.3" IPS colour screen, ST7789, 240×240, SPI | The 7-pin type (GND VCC SCL SDA RES DC BLK), 3.3V only. About ₹600 ([Probots](https://probots.co.in/1-3-inch-240x240-ips-tft-lcd-module-st7789-spi.html), Dec 2026) |
 | TTP223 capacitive touch sensor | 3 pins |
 | USB-C data cable and 5V charger | Powers the bot |
 | Thin wires, soldering iron, hot glue | For assembly |
@@ -15,10 +15,10 @@ A small Wi‑Fi desktop companion built from the Momo feature set and the Desk B
 
 USB power is used for this version. A battery needs a suitable regulator and charger board, so add it only as a later upgrade.
 
-The case is about 41 × 41 × 36 mm and has not been test printed. Measure your OLED, touch board and ESP32 first. Adjust the numbers at the top of `case/desk_buddy_case.scad` if needed.
+The case is about 41 × 49 × 34 mm (plus the back plate) and has not been test printed. Measure your screen, touch board and ESP32 first, then adjust the numbers at the top of `case/desk_buddy_case.scad`. `win_top` (top edge of the screen board to the top of the lit picture) is an estimate, so check it: light the screen up and measure.
 
 - Print PLA at 0.2 mm layers. Check the slicer preview for supports and fit.
-- Seat the OLED glass in the front pocket.
+- Seat the screen glass in the front pocket, header at the top, with the board resting on the ledge. Fix it with a little hot glue or tape.
 - Place the touch pad under the roof and test it before gluing.
 - Put the ESP32 between the floor rails, with its USB port facing back.
 
@@ -26,10 +26,16 @@ The case is about 41 × 41 × 36 mm and has not been test printed. Measure your 
 
 | Part pin | ESP32-C3 |
 |---|---|
-| OLED VCC / GND | 3V3 / GND |
-| OLED SDA / SCL | GPIO 5 / GPIO 6 |
+| Screen VCC / GND | 3V3 / GND (never 5V) |
+| Screen SCL | GPIO 6 |
+| Screen SDA | GPIO 7 |
+| Screen DC | GPIO 3 |
+| Screen RES | GPIO 10 |
+| Screen BLK (backlight) | 3V3 |
 | TTP223 VCC / GND | 3V3 / GND |
 | TTP223 I/O | GPIO 4 |
+
+If your screen module also has a CS pin, connect it to GND. If the picture is upside down or the screen stays blank, see the two screen settings in `config.example.h`.
 
 The website has three tabs: **Write** (send and see notes), **Preview** (simulator) and **Build** (setup, case, wiring, firmware).
 
@@ -55,7 +61,7 @@ On the real device, choosing a reply in the menu sends a Telegram message. In th
 - `TELEGRAM_BOT_TOKEN`
 - `TELEGRAM_CHAT_ID`
 
-The bot must already have been started in Telegram. A failed Telegram request does not block device messages or the OLED.
+The bot must already have been started in Telegram. A failed Telegram request does not block device messages or the screen.
 
 You also get an alert the first time she opens a note (without its text). Gestures tried in the website simulator arrive marked **(test)** and are not saved as her replies.
 
@@ -64,7 +70,7 @@ To let a free database sleep, the server saves the device's last check-in at mos
 ## 3. Firmware upload
 
 1. Install Arduino IDE and the Espressif ESP32 board package.
-2. Install **U8g2**, **WiFiManager** by tzapu, and **ArduinoJson 7**.
+2. Install **Adafruit ST7735 and ST7789 Library** (accept its Adafruit GFX and BusIO dependencies), **WiFiManager** by tzapu, and **ArduinoJson 7**. For the Wokwi simulator also install **Adafruit ILI9341**.
 3. Copy `firmware/desk_buddy/config.example.h` to `config.h`; set the Render URL and device key.
 4. Select **ESP32C3 Dev Module**, enable **USB CDC On Boot**, then upload.
 5. If upload fails, hold BOOT while plugging the board in and retry.
@@ -76,13 +82,15 @@ To let a free database sleep, the server saves the device's last check-in at mos
 3. In that `config.h`, uncomment `#define WOKWI_SIM`.
 4. Press play. The green button (or the **T** key) is the touch sensor.
 
+Wokwi has no ST7789, so the simulator uses its ILI9341 screen with the same 240×240 picture in the middle. It tests the code, not your real screen's wiring.
+
 Wokwi projects can be public. Don't paste your real `DEVICE_KEY` into one; with the placeholder key the face, clock, weather and timer still work, but notes don't sync.
 
 ## 4. Wi‑Fi setup
 
-On first use, Desk Buddy opens the **DeskBuddy-Setup** hotspot. Later, if the saved Wi‑Fi is not available, it shows **NO WI-FI** for 8 seconds: touch it then to open setup again, or wait and it carries on offline. Its unique 12-character password is shown on the OLED:
+On first use, Desk Buddy opens the **DeskBuddy-Setup** hotspot. Later, if the saved Wi‑Fi is not available, it shows **NO WI-FI** for 8 seconds: touch it then to open setup again, or wait and it carries on offline. Its unique 12-character password is shown on the screen:
 
-- Password: read the code from the device OLED
+- Password: read the code from the device screen
 - Setup page: `192.168.4.1`
 - Use a 2.4 GHz network.
 
@@ -120,7 +128,7 @@ The eyes and touch interactions keep working without internet. The clock keeps i
 
 ## 7. Private notes
 
-Messages sent from the site stay in the Neon history with their opened status. The OLED shows the newest note when it is chosen from the hidden menu, displays a heart for three seconds, and hides the note after 15 seconds. Touching the sensor hides it sooner. Long notes turn to a second page. Previewing in the website simulator does not mark a note as seen. The screen is English only, so emoji are rejected (use a drawing). The screen gives a tiny dot when there is an unread note.
+Messages sent from the site stay in the Neon history with their opened status. The screen shows the newest note when it is chosen from the hidden menu, displays a heart for three seconds, and hides the note after 15 seconds. Touching the sensor hides it sooner. Long notes turn to a second page. Previewing in the website simulator does not mark a note as seen. The screen is English only, so emoji are rejected (use a drawing). The screen gives a tiny dot when there is an unread note.
 
 Until she opens a note, you can **Edit** or **Delete** it from the list on the Write tab. The device picks up the change within about 15 seconds.
 

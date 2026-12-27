@@ -1,3 +1,6 @@
-U8g2
+Adafruit GFX Library
+Adafruit ST7735 and ST7789 Library
+Adafruit ILI9341
+Adafruit BusIO
 WiFiManager
 ArduinoJson
