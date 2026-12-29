@@ -71,6 +71,16 @@ test('website: a note opened during an edit is not overwritten', { skip }, async
   await page.close();
 });
 
+test('website: shows her replies, newest first', { skip }, async () => {
+  await s.device('/api/device/tap', { kind: 'miss' });
+  await s.device('/api/device/tap', { kind: 'busy' });
+  const page = await open('/', 'desk-buddy-sender-key', SENDER);
+  await page.waitForSelector('#replies time');
+  const rows = await page.locator('#replies li span').allInnerTexts();
+  assert.deepEqual(rows.slice(0, 2), ["don't call me", 'miss you']);
+  await page.close();
+});
+
 test('website: sad eyes return to normal', { skip }, async () => {
   const page = await open('/', 'desk-buddy-sender-key', SENDER);
   const moods = await page.evaluate(() => {

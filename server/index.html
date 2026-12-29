@@ -53,6 +53,7 @@ details>summary{cursor:pointer;list-style:none}details>summary::-webkit-details-
 .message{padding:16px 0;border-bottom:1px solid var(--line)}.message p{white-space:pre-wrap;overflow-wrap:anywhere;font-size:1.08rem;margin-top:6px}
 .message .actions{display:flex;gap:8px;margin-top:10px}.message .actions button{min-height:44px;padding:0 16px;font-size:.85rem}
 .badge{font-size:.82rem;font-weight:500;color:var(--accent)}.message .hint{font-size:.82rem}
+.replies{margin-top:28px}.replies ul{list-style:none;margin:8px 0 0;padding:0}.replies li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 16px;padding:10px 0;border-bottom:1px solid var(--line)}.replies time{color:var(--muted);font-size:.85rem}
 .empty{padding:36px 0;color:var(--muted);border-block:1px solid var(--line);text-align:center}
 .device{max-width:440px;margin:0 auto;padding:22px 22px 14px;border-radius:40px;background:var(--raise);border:1px solid var(--line);box-shadow:inset 0 1px 0 oklch(100% 0 0/.08),0 30px 60px -30px oklch(10% .02 20/.7)}
 .screen{aspect-ratio:1;width:100%;max-width:300px;margin:0 auto;container-type:inline-size;border-radius:14px;background:#000;color:#ffe3ec;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:10px;font-family:var(--mono);overflow:hidden;cursor:pointer;user-select:none;touch-action:manipulation}
@@ -118,7 +119,8 @@ footer{border-top:1px solid var(--line);padding:22px 0 30px;color:var(--muted);f
 </div>
 <div id="messages"><div class="side-head"><h2>Sent notes</h2><button id="refresh" class="quiet" type="button">Sync</button></div>
 <p id="deviceStatus" class="status" aria-live="polite"></p>
-<div id="history" class="history"><div class="empty">Enter your sender key, then Sync to see your notes.</div></div></div>
+<div id="history" class="history"><div class="empty">Enter your sender key, then Sync to see your notes.</div></div>
+<div class="replies"><h3>Her replies</h3><ul id="replies"><li>Sync to see them.</li></ul></div></div>
 </div></section>
 
 <section class="view" id="preview" aria-labelledby="h-preview">
@@ -235,6 +237,10 @@ function drawScreen(){
    if(state.timerRunning&&ms===0){state.timerRunning=false;setTimeout(()=>{if(state.screen==='TIMER')state.screen='EYES';drawScreen();},1800);}return;
  }
 }
+// Her last 10 replies, newest first (the server keeps no more than that).
+function renderReplies(taps){
+ $('replies').innerHTML=taps.length?taps.map(t=>'<li><span>'+escapeHtml(REPLIES[t.kind]||'a tap')+'</span><time>'+escapeHtml(niceTime(t.at||t))+'</time></li>').join(''):'<li>No replies yet.</li>';
+}
 function renderHistory(){
  const box=$('history');
  if(!state.messages.length){box.innerHTML='<div class="empty">No notes yet. Your first one will appear here.</div>';return;}
@@ -270,7 +276,7 @@ const noteStatus=m=>locked(m)?'Unlocks '+niceTime(m.unlockAt):m.readAt?'Seen '+n
 async function refresh(){
  if(!$('key').value){$('deviceStatus').textContent='Enter your sender key to sync messages; use “Load sample note” to try the simulator.';return;}
  try{
-   const s=await api('/api/status');if(!state.sampleMode){state.messages=s.messages||[];renderHistory();}
+   const s=await api('/api/status');renderReplies(s.taps||[]);if(!state.sampleMode){state.messages=s.messages||[];renderHistory();}
    const seen=s.lastSeen?Date.now()-new Date(s.lastSeen).getTime():Infinity;
    if(!state.forcedOffline)state.mode=navigator.onLine&&seen<45000?'Online':'Offline';
    drawScreen();

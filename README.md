@@ -134,6 +134,8 @@ Until she opens a note, you can **Edit** or **Delete** it from the list on the W
 
 ## Tests
 
+GitHub runs them on every push (`.github/workflows/test.yml`); see the **Actions** tab.
+
 ```sh
 cd server
 npm install
