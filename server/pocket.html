@@ -19,14 +19,14 @@ body{height:100dvh;background:#000;color:#eee;font-family:system-ui,sans-serif;o
 #mark{height:20px;color:#666;font-size:14px}
 #note{color:#ffe3ec;font-size:24px;line-height:1.4;overflow-wrap:anywhere;max-width:100%}
 canvas{width:192px;height:192px;image-rendering:pixelated}
-#eyes{--eye:#7fd8ff;display:flex;gap:8vw}
+#eyes{--eye:#7fd8ff;display:flex;gap:8vw;transform:translate(calc(var(--lx,0)*6vw),calc(var(--ly,0)*4vh));transition:transform .25s ease-out}
 #eyes.happy{--eye:#ff8fb3}
 #eyes i{position:relative;width:30vw;max-width:130px;aspect-ratio:5/4;background:var(--eye);border-radius:28px;animation:blink 4s infinite}
-#eyes b{position:absolute;top:50%;left:50%;width:34%;aspect-ratio:1;border-radius:50%;background:#000;transform:translate(calc(-50% + var(--gx,0px)),calc(-50% + var(--gy,0px)));transition:transform .2s ease-out}
+#eyes b{position:absolute;top:50%;left:50%;width:34%;aspect-ratio:1;border-radius:50%;background:#000;transform:translate(calc(-50% + var(--lx,0)*70%),calc(-50% + var(--ly,0)*55%));transition:transform .25s ease-out}
 #eyes.happy i{background:none;border:12px solid transparent;border-top-color:var(--eye);border-radius:50%;animation:none}
 #eyes.happy b{display:none}
 @keyframes blink{0%,94%,100%{transform:scaleY(1)}97%{transform:scaleY(.08)}}
-@media (prefers-reduced-motion:reduce){#eyes i{animation:none}#eyes b{transition:none}}
+@media (prefers-reduced-motion:reduce){#eyes i{animation:none}#eyes,#eyes b{transition:none}}
 [hidden]{display:none!important}
 dialog{margin:auto;background:#151515;color:#eee;border:1px solid #333;border-radius:14px;padding:20px;width:min(320px,90vw)}
 label{display:block;font-size:13px;color:#aaa;margin-bottom:12px}
@@ -66,7 +66,7 @@ const $ = (id) => document.getElementById(id);
 const store = { get: (k) => { try { return localStorage.getItem(k) || ''; } catch { return ''; } },
   set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
 let turn = 0; // changes on every hide or touch, so a slow load cannot show a note late
-let eyesTimer, happyTimer, gazeAt = 0;
+let eyesTimer, happyTimer;
 let inbox = null, open = false, hideTimer, menuTimer, downAt = 0, longTimer, ignore = false;
 
 const api = async (path, body) => {
@@ -82,12 +82,14 @@ function tick() {
   $('time').textContent = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
   $('date').textContent = now.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' });
   if (open && inbox?.art) paint(inbox.art);
-  if (!$('eyes').hidden && Date.now() >= gazeAt) {
-    gazeAt = Date.now() + 1200 + Math.random() * 1600;
-    $('eyes').style.setProperty('--gx', Math.round(Math.random() * 24 - 12) + 'px');
-    $('eyes').style.setProperty('--gy', Math.round(Math.random() * 14 - 7) + 'px');
-  }
 }
+// While the eyes are showing they glance in a new direction every so often.
+function lookAround() {
+  if (!$('eyes').hidden && !matchMedia('(prefers-reduced-motion: reduce)').matches)
+    for (const axis of ['--lx', '--ly']) $('eyes').style.setProperty(axis, Math.floor(Math.random() * 3) - 1);
+  setTimeout(lookAround, 700 + Math.random() * 1500);
+}
+lookAround();
 // The eyes hold nothing private, so gestures keep working while they are showing.
 function closeEyes() {
   clearTimeout(eyesTimer); clearTimeout(happyTimer);

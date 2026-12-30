@@ -372,34 +372,41 @@ void drawEyes() {
     blinkUntil = now + 125;
     nextBlinkAt = now + 2600 + (esp_random() % 2600);
   }
-  if (now >= nextGazeAt) {
-    gazeX = (int)(esp_random() % 9) - 4;
-    gazeY = (int)(esp_random() % 5) - 2;
-    nextGazeAt = now + 1500 + (esp_random() % 2400);
+  if (now >= nextGazeAt) {              // pick somewhere new to look: any of 9 directions
+    gazeX = (int)(esp_random() % 3) - 1;
+    gazeY = (int)(esp_random() % 3) - 1;
+    nextGazeAt = now + 700 + (esp_random() % 1500);
   }
+  // Glide there over a few frames. The whole eyes shift a little and the pupils go further.
+  static float lookX = 0, lookY = 0;
+  lookX += (gazeX - lookX) * 0.45f;
+  lookY += (gazeY - lookY) * 0.45f;
+  int ex = lroundf(lookX * 12), ey = lroundf(lookY * 10);
   if (now < blinkUntil) {
-    thickLine(30, 110, 104, 110, 4, C_EYE);
-    thickLine(136, 110, 210, 110, 4, C_EYE);
+    thickLine(30 + ex, 110 + ey, 104 + ex, 110 + ey, 4, C_EYE);
+    thickLine(136 + ex, 110 + ey, 210 + ex, 110 + ey, 4, C_EYE);
   } else if (mood == HAPPY) {
     thickLine(32, 122, 66, 92, 8, C_PINK);  thickLine(66, 92, 100, 122, 8, C_PINK);
     thickLine(140, 122, 174, 92, 8, C_PINK); thickLine(174, 92, 208, 122, 8, C_PINK);
     heart(120, 160, 7);
   } else {
     uint8_t colour = mood == ANGRY ? C_ANGRY : mood == SAD ? C_SAD : C_EYE;
-    gfx.fillRoundRect(26, 62, 82, 100, 28, colour);
-    gfx.fillRoundRect(132, 62, 82, 100, 28, colour);
-    int px = (mood == ANGRY ? 0 : gazeX * 3), py = (mood == SAD ? 16 : 0) + gazeY * 3;
+    gfx.fillRoundRect(26 + ex, 62 + ey, 82, 100, 28, colour);
+    gfx.fillRoundRect(132 + ex, 62 + ey, 82, 100, 28, colour);
+    bool moody = mood == ANGRY || mood == SAD;   // moody eyes wander less
+    int px = ex + lroundf(lookX * (moody ? 8 : 20));
+    int py = ey + lroundf(lookY * (moody ? 6 : 22)) + (mood == SAD ? 16 : 0);
     gfx.fillCircle(67 + px, 116 + py, 15, C_BLACK);
     gfx.fillCircle(173 + px, 116 + py, 15, C_BLACK);
     gfx.fillCircle(72 + px, 110 + py, 4, C_TEXT);
     gfx.fillCircle(178 + px, 110 + py, 4, C_TEXT);
     // eyelids: black wedges over the top of each eye
     if (mood == ANGRY) {
-      gfx.fillTriangle(26, 61, 108, 61, 108, 108, C_BLACK);
-      gfx.fillTriangle(132, 61, 214, 61, 132, 108, C_BLACK);
+      gfx.fillTriangle(26 + ex, 61 + ey, 108 + ex, 61 + ey, 108 + ex, 108 + ey, C_BLACK);
+      gfx.fillTriangle(132 + ex, 61 + ey, 214 + ex, 61 + ey, 132 + ex, 108 + ey, C_BLACK);
     } else if (mood == SAD) {
-      gfx.fillTriangle(26, 61, 108, 61, 26, 108, C_BLACK);
-      gfx.fillTriangle(132, 61, 214, 61, 214, 108, C_BLACK);
+      gfx.fillTriangle(26 + ex, 61 + ey, 108 + ex, 61 + ey, 26 + ex, 108 + ey, C_BLACK);
+      gfx.fillTriangle(132 + ex, 61 + ey, 214 + ex, 61 + ey, 214 + ex, 108 + ey, C_BLACK);
     }
   }
   const char* face = mood == HAPPY ? "Happy" : mood == ANGRY ? "Angry" : mood == SAD ? "Sad" : "Normal";
@@ -737,6 +744,7 @@ void loop() {
     retryAt = millis();
     WiFi.reconnect();
   }
-  if (millis() - lastDraw > 100) { lastDraw = millis(); draw(); }
+  // Drawn twice as often while the eyes show, so they move smoothly.
+  if (millis() - lastDraw > (screen == EYES ? 50 : 100)) { lastDraw = millis(); draw(); }
   delay(5);
 }

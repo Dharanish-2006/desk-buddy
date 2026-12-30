@@ -60,10 +60,10 @@ details>summary{cursor:pointer;list-style:none}details>summary::-webkit-details-
 .screenfoot{text-align:center;color:var(--muted);font-size:.8rem;margin-top:12px}
 .clock{font-size:26cqw;line-height:1;letter-spacing:-.06em}.date{font-size:15px;margin-top:14px;color:#7fd8ff}.timer{font-size:26cqw;letter-spacing:-.06em;color:#ffc857}.note{font-size:16px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.45;max-height:100%;overflow:hidden}.note b,.heart{color:#ff5c8a}.heart{font-size:42cqw;line-height:1}.screen small{color:#8a8f98}.screen .art{width:74cqw;height:74cqw;margin:0}.dot{width:6px;height:6px;border-radius:50%;background:#ff8fb3;position:absolute;right:8px;bottom:8px}.screen{position:relative}
 .menulist{width:80%;display:flex;flex-direction:column;font-size:5.6cqw;line-height:1.55}.menulist span{border-radius:8px}.menulist span.on{background:#ff8fb3;color:#000}.screen .menuhint{margin-top:4px;font-size:4.6cqw}
-.face{display:flex;gap:10cqw}.eye{width:34cqw;height:41.6cqw;background:#7fd8ff;border-radius:11.5cqw;position:relative;overflow:hidden;animation:blink 5.2s infinite}
-.pupil{position:absolute;width:12.5cqw;height:12.5cqw;border-radius:50%;background:#000;left:10.7cqw;top:16cqw;animation:gaze 4s var(--ease) infinite alternate}.pupil::after{content:"";position:absolute;width:3.4cqw;height:3.4cqw;border-radius:50%;background:#ffe3ec;right:2cqw;top:2cqw}
-@keyframes blink{0%,45%,49%,100%{scale:1 1}47%{scale:1 .08}}@keyframes gaze{from{translate:-4cqw -1.5cqw}to{translate:4cqw 1.5cqw}}
-.face-angry .eye{background:#ff6b4a}.face-angry .eye:first-child{clip-path:polygon(0 0,100% 46%,100% 100%,0 100%)}.face-angry .eye:last-child{clip-path:polygon(100% 0,100% 100%,0 100%,0 46%)}.face-angry .pupil{animation:none}
+.face{display:flex;gap:10cqw;translate:calc(var(--lx,0)*5cqw) calc(var(--ly,0)*4cqw);transition:translate .25s var(--ease)}.eye{width:34cqw;height:41.6cqw;background:#7fd8ff;border-radius:11.5cqw;position:relative;overflow:hidden;animation:blink 5.2s infinite}
+.pupil{position:absolute;width:12.5cqw;height:12.5cqw;border-radius:50%;background:#000;left:10.7cqw;top:16cqw;translate:calc(var(--lx,0)*8.5cqw) calc(var(--ly,0)*9cqw);transition:translate .25s var(--ease)}.pupil::after{content:"";position:absolute;width:3.4cqw;height:3.4cqw;border-radius:50%;background:#ffe3ec;right:2cqw;top:2cqw}
+@keyframes blink{0%,45%,49%,100%{scale:1 1}47%{scale:1 .08}}
+.face-angry .eye{background:#ff6b4a}.face-angry .eye:first-child{clip-path:polygon(0 0,100% 46%,100% 100%,0 100%)}.face-angry .eye:last-child{clip-path:polygon(100% 0,100% 100%,0 100%,0 46%)}.face-angry .pupil,.face-sad .pupil{translate:calc(var(--lx,0)*3.5cqw) calc(var(--ly,0)*2.5cqw)}
 .face-sad .eye{background:#5b8def}.face-sad .eye:first-child{clip-path:polygon(100% 0,100% 100%,0 100%,0 46%)}.face-sad .eye:last-child{clip-path:polygon(0 0,100% 46%,100% 100%,0 100%)}.face-sad .pupil{top:22cqw}
 .face-happy .eye{background:none;border-radius:0;animation:none;height:18cqw}.face-happy .eye::before{content:"";position:absolute;left:7cqw;top:5cqw;width:16cqw;height:16cqw;border:solid #ff8fb3;border-width:5cqw 0 0 5cqw;border-radius:2cqw;rotate:45deg}.face-happy .pupil{display:none}
 .screen .status{position:absolute;bottom:12px;left:0;right:0;font-size:13px;white-space:pre}
@@ -425,6 +425,11 @@ function route(){
 }
 addEventListener('hashchange',route);$('case').addEventListener('toggle',()=>dispatchEvent(new Event('resize')));
 if(localStorage.getItem('desk-buddy-theme')==='light')$('themeBtn').click();
+// The eyes glance in a new direction every so often, like the device.
+(function lookAround(){
+ if(!matchMedia('(prefers-reduced-motion: reduce)').matches)for(const axis of ['--lx','--ly'])$('screen').style.setProperty(axis,Math.floor(Math.random()*3)-1);
+ setTimeout(lookAround,700+Math.random()*1500);
+})();
 route();refresh();drawScreen();setInterval(drawScreen,500);setInterval(refresh,15000);
 </script>
 </body></html>
