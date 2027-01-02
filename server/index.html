@@ -48,6 +48,17 @@ details>summary{cursor:pointer;list-style:none}details>summary::-webkit-details-
 .pad{display:grid;grid-template-columns:repeat(16,1fr);gap:2px;max-width:320px;margin:6px 0 12px;touch-action:none}.pad i{aspect-ratio:1;background:var(--raise);border-radius:3px}.pad i.on{background:var(--accent)}
 .art{width:96px;height:96px;image-rendering:pixelated;display:block;margin:4px 0}.art.hidden{display:none}
 .send{width:100%;margin-top:24px;min-height:52px;font-size:1.02rem}
+.send.hidden{display:none}
+.composer-actions,.filters{display:flex;gap:10px;flex-wrap:wrap}
+.composer-actions button{flex:1 1 120px;padding-inline:10px}
+.filters{margin:14px 0 6px}
+.filters input{flex:2 1 145px;min-width:0}
+.filters select{flex:1 1 130px;min-width:0}
+#draft{margin:auto;width:min(380px,92vw);text-align:center;color:var(--ink)}
+#draft::backdrop{background:#000a}
+#draft .art{margin:14px auto;width:128px;height:128px}
+#draftText{overflow-wrap:anywhere;font-size:1.25rem;margin:14px 0}
+#draftText:empty{display:none}
 .side-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:8px}
 .history{max-height:640px;overflow:auto;padding-right:4px}
 .message{padding:16px 0;border-bottom:1px solid var(--line)}.message p{white-space:pre-wrap;overflow-wrap:anywhere;font-size:1.08rem;margin-top:6px}
@@ -115,10 +126,21 @@ footer{border-top:1px solid var(--line);padding:22px 0 30px;color:var(--muted);f
 <canvas id="artPreview" class="art hidden" width="16" height="16" aria-label="Drawing preview"></canvas></div>
 <div class="field"><label class="label" for="unlock">Unlock later <span>optional, your local time</span></label><input id="unlock" type="datetime-local"></div>
 <div class="field"><label class="label" for="key">Sender key <span>saved in this browser</span></label><div class="keyrow"><input id="key" type="password" placeholder="Your sender key" autocomplete="current-password"><button id="forget" type="button">Forget</button></div></div>
-<button id="sendButton" class="primary send" type="button">Send note</button><button id="cancelEdit" class="send hidden" type="button">Cancel edit</button><p id="out" class="status" aria-live="polite"></p>
+<div class="composer-actions"><button id="previewDraft" class="send" type="button">Preview draft</button><button id="sendButton" class="primary send" type="button">Send note</button></div>
+<button id="cancelEdit" class="send hidden" type="button">Cancel edit</button><p id="out" class="status" aria-live="polite"></p>
+<dialog id="draft" class="panel" aria-labelledby="draftTitle">
+  <h2 id="draftTitle">Draft preview</h2>
+  <div id="draftArt"></div><p id="draftText"></p><p id="draftTime" class="hint"></p>
+  <form method="dialog"><button class="send" autofocus>Back to writing</button></form>
+</dialog>
 </div>
 <div id="messages"><div class="side-head"><h2>Sent notes</h2><button id="refresh" class="quiet" type="button">Sync</button></div>
 <p id="deviceStatus" class="status" aria-live="polite"></p>
+<div class="filters">
+ <input type="search" id="searchNotes" placeholder="Search notes" aria-label="Search notes" autocomplete="off">
+ <select id="noteFilter" aria-label="Filter notes"><option value="all">All notes</option><option value="scheduled">Scheduled</option><option value="unopened">Unopened</option><option value="opened">Opened</option><option value="drawing">Drawings</option></select>
+</div>
+<p class="hint" role="status" id="results"></p>
 <div id="history" class="history"><div class="empty">Enter your sender key, then Sync to see your notes.</div></div>
 <div class="replies"><h3>Her replies</h3><ul id="replies"><li>Sync to see them.</li></ul></div></div>
 </div></section>
@@ -175,6 +197,8 @@ $('key').value=localStorage.getItem(KEY_STORE)||'';
 let senderVersion=0;
 function clearSenderData(){
  senderVersion++;
+ $('draft').close();
+ $('searchNotes').value='';$('noteFilter').value='all';$('results').textContent='';
  state.messages=[];state.sampleMode=false;
  if(state.screen==='SECRET')state.screen='EYES';
  if(editing!==null)setComposer(null);
@@ -210,8 +234,11 @@ async function sendSimulatedReply(kind){
  const status=$('simStatus'),version=senderVersion;
  if(state.forcedOffline||!navigator.onLine){status.textContent='Offline. No test alert sent.';return;}
  try{
-  await api('/api/simulation/tap',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind})});
-  if(version===senderVersion)status.textContent='Test alert requested for “'+REPLIES[kind]+'”.';
+  status.textContent='Sending a test alert…';
+  const {telegram}=await api('/api/simulation/tap',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind})});
+  if(version!==senderVersion)return;
+  status.textContent=telegram==='accepted'?'Telegram accepted “'+REPLIES[kind]+'”.':
+   telegram==='disabled'?'Telegram is not configured.':telegram==='failed'?'Telegram rejected this test alert.':'Telegram could not confirm this alert.';
  }catch(e){
   if(version===senderVersion)status.textContent=e.message==='wrong key'?'Enter your sender key on Write to send a test alert.':'Telegram gesture failed: '+e.message;
  }
@@ -279,9 +306,22 @@ function renderReplies(taps){
 }
 function renderHistory(){
  const box=$('history');
+ const query=$('searchNotes').value.trim().toLowerCase(),filter=$('noteFilter').value;
+ const matches=state.messages.filter(m=>{
+   const group=locked(m)?'scheduled':m.read?'opened':'unopened';
+   return m.text.toLowerCase().includes(query)&&(filter==='all'||filter===group||(filter==='drawing'&&m.art));
+ });
+ $('results').textContent=query||filter!=='all'?matches.length+' of '+state.messages.length+' notes':'';
  if(!state.messages.length){box.innerHTML='<div class="empty">No notes yet. Your first one will appear here.</div>';return;}
- box.innerHTML=[...state.messages].reverse().map(m=>'<article class="message"><span class="badge">'+escapeHtml(noteStatus(m))+'</span><span class="hint"> · '+escapeHtml(niceTime(m.createdAt))+'</span><p>'+escapeHtml(m.text)+'</p>'+artTag(m)+(!m.read&&m.id>0?'<div class="actions"><button type="button" data-edit="'+m.id+'">Edit</button><button type="button" data-delete="'+m.id+'">Delete</button></div>':'')+'</article>').join('');
+ if(!matches.length){box.innerHTML='<div class="empty">No matching notes. Try another search or filter.</div>';return;}
+ box.innerHTML=matches.reverse().map(m=>'<article class="message"><span class="badge">'+escapeHtml(noteStatus(m))+'</span><span class="hint"> · '+escapeHtml(niceTime(m.createdAt))+'</span><p>'+escapeHtml(m.text)+'</p>'+artTag(m)+(!m.read&&m.id>0?'<div class="actions"><button type="button" data-edit="'+m.id+'">Edit</button><button type="button" data-delete="'+m.id+'">Delete</button></div>':'')+'</article>').join('');
 }
+function filterHistory(){
+ $('history').scrollTop=0;
+ if(state.messages.length)renderHistory();
+}
+$('searchNotes').oninput=filterHistory;
+$('noteFilter').onchange=filterHistory;
 // ---------- pixel art: 16x16, one bit per pixel, 64 hex characters per frame ----------
 const toHex=rows=>rows.map(r=>parseInt(r.padEnd(16,'.').replace(/[^.]/g,'1').replace(/\./g,'0'),2).toString(16).padStart(4,'0')).join('');
 const HEART=['','..###....###','.#####..#####','##############','##############','##############','.############','..##########','...########','....######','.....####','......##'];
@@ -332,6 +372,22 @@ function setComposer(m){
  $('sendButton').textContent=m?'Save changes':'Send note';$('cancelEdit').classList.toggle('hidden',!m);
 }
 function say(text,kind){$('out').className='status '+kind;$('out').textContent=text;}
+$('previewDraft').onclick=()=>{
+ // Match the device font conversions used by plainText on the server.
+ const text=$('text').value.replace(/[‘’]/g,"'").replace(/[“”]/g,'"').replace(/[–—]/g,'-')
+   .normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(/\s+/g,' ').trim();
+ const drawing=artValue(),when=$('unlock').value;
+ if(!text&&!drawing)return say('Write a note or add a drawing first.','bad');
+ if(/[^\x20-\x7e]/.test(text)||text.length>80)return say('Use up to 80 English characters. Try a drawing for emoji.','bad');
+ $('draftText').textContent=text;
+ $('draftArt').innerHTML=artTag({art:drawing});
+ if(drawing)paint($('draftArt').firstChild,drawing);
+ $('draftTime').textContent=when?'Unlocks '+niceTime(when):'Available as soon as you send it.';
+ $('draft').showModal();
+};
+$('draft').onclose=()=>{
+ for(const id of ['draftArt','draftText','draftTime'])$(id).replaceChildren();
+};
 $('cancelEdit').onclick=()=>{setComposer(null);say('','');};
 $('history').onclick=async e=>{
  const btn=e.target.closest('button');if(!btn)return;
@@ -344,7 +400,8 @@ $('history').onclick=async e=>{
 $('sendButton').onclick=async()=>{const btn=$('sendButton');btn.disabled=true;btn.textContent='Sending';say('','');
  try{
   await postJson('/api/message',{text:$('text').value,art:artValue(),unlockAt:$('unlock').value?new Date($('unlock').value).toISOString():null,replaces:editing});
-  const edited=editing;state.sampleMode=false;setComposer(null);say(edited?'Saved.':'Sent.','ok');await refresh();
+  const edited=editing,when=$('unlock').value;state.sampleMode=false;setComposer(null);
+  say(when?'Scheduled for '+niceTime(when)+'.':edited?'Saved.':'Sent.','ok');await refresh();
  }catch(e){
   // The note was opened or removed meanwhile: keep the words, send them as a new note next time.
   if(editing&&/already opened|no longer exists/.test(e.message)){editing=null;$('cancelEdit').classList.add('hidden');say(e.message+'. Press send to post this as a new note.','bad');await refresh();}

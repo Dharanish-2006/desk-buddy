@@ -161,6 +161,17 @@ test('simulator taps alert as tests and are not saved as her replies', async () 
   assert.deepEqual(s.alerts, ['Desk Buddy (test): miss you', 'Desk Buddy: call me when you can']);
 });
 
+test('browser clients get Telegram acceptance and rejected alerts still save phone replies', async () => {
+  const test = await s.sender('/api/simulation/tap', { kind: 'call' });
+  assert.equal(test.telegram, 'accepted');
+  s.rejectAlerts(true);
+  try {
+    const reply = await s.device('/api/device/tap', { kind: 'miss' }, { 'x-client': 'phone' });
+    assert.equal(reply.telegram, 'failed');
+    assert.equal((await s.sender('/api/status')).taps[0].kind, 'miss');
+  } finally { s.rejectAlerts(false); }
+});
+
 test('repeated check-ins are not each written to storage', async () => {
   await s.restart();
   await inbox();

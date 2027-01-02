@@ -126,7 +126,7 @@ const REPLIES = { miss: 'miss you', call: 'call me when you can', busy: "don't c
 
 // Optional phone alert. A failure here never affects the bot.
 const alertPhone = async (text) => {
-  if (!TELEGRAM_BOT_TOKEN || !TELEGRAM_CHAT_ID) return;
+  if (!TELEGRAM_BOT_TOKEN || !TELEGRAM_CHAT_ID) return 'disabled';
   try {
     const r = await fetch(`${TELEGRAM_API}/bot${TELEGRAM_BOT_TOKEN}/sendMessage`, {
       method: 'POST',
@@ -134,9 +134,12 @@ const alertPhone = async (text) => {
       body: JSON.stringify({ chat_id: TELEGRAM_CHAT_ID, text }),
       signal: AbortSignal.timeout(8000),
     });
-    if (!r.ok) console.error(`Telegram alert failed: ${r.status}`);
+    if (r.ok && (await r.json()).ok === true) return 'accepted';
+    console.error(`Telegram alert failed: ${r.status}`);
+    return 'failed';
   } catch (e) {
     console.error(`Telegram alert failed: ${e.name}`);
+    return 'unknown';
   }
 };
 
@@ -296,7 +299,11 @@ const server = http.createServer(async (req, res) => {
           db.taps = [{ at: new Date().toISOString(), kind }, ...db.taps].slice(0, 10);
           await persistState();
         }
-        alertPhone(`Desk Buddy${testing ? ' (test)' : ''}: ${REPLIES[kind]}`);
+        const alert = alertPhone(`Desk Buddy${testing ? ' (test)' : ''}: ${REPLIES[kind]}`);
+        // The ESP32 retries timed-out requests. Acknowledge it without waiting on Telegram.
+        if (testing || req.headers['x-client'] === 'phone') {
+          return send(res, 200, { ok: true, telegram: await alert });
+        }
         return send(res, 200, { ok: true });
       }
       default:

@@ -251,4 +251,52 @@ test('phone: landscape menu starts at Note and scrolls to Close', { skip }, asyn
   await page.close();
 });
 
+test('draft preview keeps the animated art and schedule local', { skip }, async () => {
+  const page = await open('/', 'desk-buddy-sender-key', SENDER);
+  await page.setViewportSize({ width: 360, height: 740 });
+  const posts = [];
+  page.on('request', r => { if (r.method() === 'POST') posts.push(r.url()); });
+  await page.fill('#text', 'I’m here');
+  await page.click('#presets button:first-child');
+  await page.fill('#unlock', '2031-02-14T10:00');
+  await page.click('#previewDraft');
+  assert.equal(await page.innerText('#draftText'), "I'm here");
+  assert.match(await page.innerText('#draftTime'), /2031/);
+  assert.equal((await page.getAttribute('#draftArt canvas', 'data-art')).length, 128);
+  await page.click('#draft button');
+  assert.equal(await page.inputValue('#text'), 'I’m here');
+  assert.deepEqual(posts, []);
+  await page.close();
+});
+
+test('history combines search with scheduled, opened and drawing filters', { skip }, async () => {
+  const id = await post('Moon tonight');
+  await s.device('/api/device/read', { id });
+  await s.sender('/api/message', { text: 'Moon tomorrow', unlockAt: new Date(Date.now()+86400000).toISOString() });
+  await s.sender('/api/message', { text: 'Moon art', art: 'f'.repeat(64) });
+  const page = await open('/', 'desk-buddy-sender-key', SENDER);
+  await page.waitForSelector('#history article');
+  await page.fill('#searchNotes', 'MOON');
+  for (const [filter, expected] of [['scheduled','Moon tomorrow'],['opened','Moon tonight'],['unopened','Moon art'],['drawing','Moon art']]) {
+    await page.selectOption('#noteFilter', filter);
+    assert.deepEqual(await page.locator('#history article p').allInnerTexts(), [expected]);
+  }
+  await page.click('#forget');
+  assert.equal(await page.inputValue('#searchNotes'), '');
+  await page.close();
+});
+
+test('phone guides setup and distinguishes a saved reply from a confirmed alert', { skip }, async () => {
+  const page = await open('/pocket', 'pocket-key', '');
+  await pick(page, 'note');
+  await page.waitForSelector('#setup');
+  await page.fill('#key', DEVICE);
+  await page.click('#setup button');
+  s.rejectAlerts(true);
+  try {
+    await pick(page, 'miss');
+    await page.waitForSelector('#mark:has-text("Reply saved")', { timeout: 4000 });
+  } finally { s.rejectAlerts(false); await page.close(); }
+});
+
 test('no script errors on either page', { skip }, () => assert.deepEqual(errors, []));

@@ -16,7 +16,7 @@ body{height:100dvh;background:#000;color:#eee;font-family:system-ui,sans-serif;o
 #time{font-size:22vw;font-weight:200;font-variant-numeric:tabular-nums}
 #date{color:#888;font-size:16px}
 #note .heart{display:block;color:#ff5c8a;font-size:34px;margin-bottom:8px}
-#mark{height:20px;color:#666;font-size:14px}
+#mark{height:20px;color:#aaa;font-size:14px}
 #note{color:#ffe3ec;font-size:24px;line-height:1.4;overflow-wrap:anywhere;max-width:100%}
 canvas{width:192px;height:192px;image-rendering:pixelated}
 #eyes{--eye:#7fd8ff;display:flex;gap:8vw;transform:translate(calc(var(--lx,0)*6vw),calc(var(--ly,0)*4vh));transition:transform .25s ease-out}
@@ -43,7 +43,7 @@ input,button{display:block;width:100%;font:inherit;padding:10px;margin-top:5px;b
   <div id="eyes" hidden aria-hidden="true"><i><b></b></i><i><b></b></i></div>
   <canvas id="art" width="16" height="16" hidden></canvas>
   <div id="note" hidden></div>
-  <div id="mark"></div>
+  <div id="mark" role="status"></div>
 </main>
 <nav id="menu" aria-label="Menu" hidden>
   <button type="button" data-do="note">Note</button>
@@ -56,7 +56,7 @@ input,button{display:block;width:100%;font:inherit;padding:10px;margin-top:5px;b
 </nav>
 <dialog id="setup">
   <form method="dialog">
-    <label>Key<input id="key" type="password" autocomplete="off"></label>
+    <label>Device key<input id="key" type="password" autocomplete="off" placeholder="Enter once on this phone"></label>
     <label>Start date (optional)<input id="since" type="date"></label>
     <button>Save</button>
   </form>
@@ -92,8 +92,15 @@ const api = async (path, body) => {
   if (!r.ok) throw new Error(r.status);
   return r.json();
 };
-const mark = (text, ms = 1500) => { $('mark').textContent = text; if (ms) setTimeout(() => { if ($('mark').textContent === text) $('mark').textContent = ''; }, ms); };
-const dot = () => { $('mark').textContent = inbox?.unread ? '·' : ''; };
+let markTimer;
+function mark(text, ms = 1500) {
+  clearTimeout(markTimer);
+  $('mark').textContent = text;
+  markTimer = setTimeout(() => { markTimer = null; dot(); }, ms);
+}
+function dot() {
+  if (!markTimer) $('mark').textContent = !open && inbox?.unread ? '·' : '';
+}
 
 function tick() {
   const now = new Date();
@@ -150,6 +157,7 @@ function show(text, art) {
 }
 function clearInbox() {
   keyVersion++;
+  clearTimeout(markTimer); markTimer = null;
   inbox = null;
   receipts.clear();
   sending.clear();
@@ -206,14 +214,31 @@ function openMenu() {
   $('menu').scrollTop = 0;
   clearTimeout(menuTimer); menuTimer = setTimeout(closeMenu, 10000);
 }
+let pendingReply = false;
+async function sendReply(kind) {
+  if (pendingReply) return;
+  const version = keyVersion, mine = turn;
+  pendingReply = true;
+  showEyes();
+  mark('Sending…', 10000);
+  try {
+    const { telegram } = await api('tap', { kind });
+    if (version !== keyVersion || mine !== turn) return;
+    if (!$('eyes').hidden) happy();
+    mark(telegram === 'accepted' ? '✓ Sent' : 'Reply saved · Alert unconfirmed', 3000);
+  } catch (e) {
+    if (version === keyVersion && mine === turn) mark(e.message === '401' ? '✕ wrong key' : 'Could not confirm reply', 3000);
+  } finally {
+    pendingReply = false;
+  }
+}
 function choose(what) {
   closeMenu();
-  if (what === 'note') return reveal();
   if (what === 'days') return days();
-  if (what === 'settings') return openSetup();
   if (what === 'close') return;
-  showEyes();
-  api('tap', { kind: what }).then(() => { mark('✓'); if (!$('eyes').hidden) happy(); }, () => mark('✕'));
+  if (what === 'settings' || !store.get('pocket-key')) return openSetup();
+  if (what === 'note') return reveal();
+  sendReply(what);
 }
 $('menu').addEventListener('click', (e) => choose(e.target.closest('button')?.dataset.do || 'close'));
 const face = $('face');

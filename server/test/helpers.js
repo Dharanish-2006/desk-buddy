@@ -23,7 +23,11 @@ async function startServer() {
   const telegram = http.createServer((req, res) => {
     let raw = '';
     req.on('data', (c) => { raw += c; });
-    req.on('end', () => { alerts.push(JSON.parse(raw).text); res.end('{}'); });
+    req.on('end', () => {
+      alerts.push(JSON.parse(raw).text);
+      if (telegram.rejectAlerts) res.statusCode = 403;
+      res.end(JSON.stringify({ ok: !telegram.rejectAlerts }));
+    });
   });
   await new Promise((resolve) => telegram.listen(0, '127.0.0.1', resolve));
   const run = () => new Promise((resolve, reject) => {
@@ -52,6 +56,7 @@ async function startServer() {
   return {
     url,
     alerts,
+    rejectAlerts: (reject) => { telegram.rejectAlerts = reject; },
     sender: (route, body) => call(route, SENDER, body),
     device: (route, body, headers) => call(route, DEVICE, body, headers),
     call,

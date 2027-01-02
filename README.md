@@ -54,6 +54,8 @@ Open http://localhost:3000. The sender key is saved only in that browser. Notes 
 
 The server also serves the Desk Buddy case preview and STL files for the interactive model viewer.
 
+Use **Preview draft** to check the words, animated drawing and unlock time before sending. This preview stays in your browser. In **Sent notes**, combine a search with the Scheduled, Unopened, Opened or Drawings filter. Scheduled notes move to Unopened after their unlock time on the next sync.
+
 ## 2. Telegram phone alert
 
 On the real device, choosing a reply in the menu sends a Telegram message. In the Render service environment set:
@@ -118,9 +120,10 @@ Menu items, in order: **Note**, **Miss you**, **Call me**, **Don't call me**, **
 
 Open `https://<your-app>.onrender.com/pocket` on her phone and add it to the home screen. It looks and works like a plain clock named "Clock".
 
-1. Hold the screen for about 1 second, choose **Settings**, then enter the `DEVICE_KEY` and, optionally, your start date.
+1. Hold the screen for about 1 second, choose **Settings**, then enter the `DEVICE_KEY` and, optionally, your start date. Choosing Note or a reply before setup also opens Settings.
 2. One tap shows blinking eyes for 10 seconds. Holding opens the menu: **Note**, **Miss you**, **Call me**, **Don't call me**, **Our days**. A faint dot means a new note.
 3. A touch, leaving the app, or 15 seconds hides the note again. Notes are not saved on the phone.
+4. **✓ Sent** means Telegram accepted the reply. **Reply saved · Alert unconfirmed** means the reply is in the website history, but Telegram acceptance could not be confirmed.
 
 The key stays in that phone's browser, so share it only with her. The browser may show the site address during installation.
 
