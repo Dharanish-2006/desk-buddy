@@ -12,13 +12,8 @@ if (!process.env.SKIP_ENV_FILE) try {
   }
 } catch (e) { if (e.code !== 'ENOENT') throw e; }
 
-const { SENDER_KEY, DEVICE_KEY, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, DATABASE_URL, PORT = 3000,
+const { TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, DATABASE_URL, PORT = 3000,
   TELEGRAM_API = 'https://api.telegram.org' } = process.env;
-if (!SENDER_KEY || !DEVICE_KEY || SENDER_KEY.length < 12 || DEVICE_KEY.length < 12) {
-  console.error('Set SENDER_KEY and DEVICE_KEY (12+ characters each).');
-  process.exit(1);
-}
-
 const FILE = process.env.DATA_FILE || path.join(__dirname, 'data.json');
 const PUBLIC_FILES = {
   // Phone version: a plain clock that hides the notes.
@@ -42,8 +37,14 @@ let nextLocalMessageId = Math.max(Date.now() % 2000000000, ...db.messages.map((m
 
 // A scheduled note stays invisible to the device until its unlock time.
 const shownAt = (m) => Date.parse(m.unlockAt || m.createdAt) || 0;
-const visible = () => db.messages.filter((m) => !m.unlockAt || Date.parse(m.unlockAt) <= Date.now());
-const newest = () => visible().reduce((best, m) => (!best || shownAt(m) >= shownAt(best) ? m : best), null);
+// Rows from the private version have no author. Never put those in the public inbox.
+const released = m => m.author && (!m.unlockAt || Date.parse(m.unlockAt) <= Date.now());
+const visible = () => db.messages.filter(released);
+// Show unread mail first, newest to oldest. Once caught up, replay the latest.
+const newest = () => visible().reduce((best, m) => {
+  if (!best || (best.read && !m.read)) return m;
+  return !!best.read === !!m.read && shownAt(m) >= shownAt(best) ? m : best;
+}, null);
 const inbox = () => {
   const m = newest();
   return { id: m?.id || 0, text: m?.text || '', art: m?.art || '', unread: Boolean(m && !m.read) };
@@ -85,6 +86,7 @@ async function initStorage() {
   )`);
   await pool.query('CREATE SEQUENCE IF NOT EXISTS desk_buddy_message_id_seq AS BIGINT');
   await pool.query("ALTER TABLE desk_buddy_messages ALTER COLUMN id SET DEFAULT nextval('desk_buddy_message_id_seq')");
+  await pool.query('ALTER TABLE desk_buddy_messages ADD COLUMN IF NOT EXISTS author TEXT');
   await pool.query('ALTER TABLE desk_buddy_messages ADD COLUMN IF NOT EXISTS art TEXT');
   await pool.query('ALTER TABLE desk_buddy_messages ADD COLUMN IF NOT EXISTS unlock_at TIMESTAMPTZ');
   await pool.query('ALTER TABLE desk_buddy_messages ADD COLUMN IF NOT EXISTS read_at TIMESTAMPTZ');
@@ -113,16 +115,16 @@ async function initStorage() {
     [db.lastSeen, JSON.stringify(db.taps)],
   );
   const [messages, meta] = await Promise.all([
-    pool.query('SELECT id, text, art, created_at, is_read, unlock_at, read_at FROM desk_buddy_messages ORDER BY id'),
+    pool.query('SELECT id, author, text, art, created_at, is_read, unlock_at, read_at FROM desk_buddy_messages ORDER BY id'),
     pool.query('SELECT last_seen, taps FROM desk_buddy_state WHERE id = 1'),
   ]);
-  db.messages = messages.rows.map((row) => ({ id: Number(row.id), text: row.text, art: row.art || '', createdAt: row.created_at.toISOString(), read: row.is_read, unlockAt: row.unlock_at?.toISOString() || null, readAt: row.read_at?.toISOString() || null }));
+  db.messages = messages.rows.map((row) => ({ id: Number(row.id), author: row.author, text: row.text, art: row.art || '', createdAt: row.created_at.toISOString(), read: row.is_read, unlockAt: row.unlock_at?.toISOString() || null, readAt: row.read_at?.toISOString() || null }));
   db.lastSeen = meta.rows[0]?.last_seen?.toISOString() || null;
   db.taps = meta.rows[0]?.taps || [];
   console.log('Using Postgres storage.');
 }
 
-const REPLIES = { miss: 'miss you', call: 'call me when you can', busy: "don't call me" };
+const REPLIES = { love: 'love you ♥', miss: 'miss you', call: 'call me when you can', busy: "don't call me" };
 
 // Optional phone alert. A failure here never affects the bot.
 const alertPhone = async (text) => {
@@ -143,13 +145,26 @@ const alertPhone = async (text) => {
   }
 };
 
-const same = (a, b) => {
-  const x = Buffer.from(String(a || ''));
-  const y = Buffer.from(b);
-  return x.length === y.length && crypto.timingSafeEqual(x, y);
-};
+// Anonymous authors can fix their own drafts without signing in. Store only a
+// digest with each note, and never serialize it in a public response.
+const digest = value => crypto.createHash('sha256').update(value).digest('hex');
+function writer(req, res) {
+  let id = req.headers.cookie?.match(/(?:^|; *)buddy=([a-f0-9]{64})(?:;|$)/)?.[1];
+  if (!id) {
+    id = crypto.randomBytes(32).toString('hex');
+    res.setHeader('Set-Cookie', 'buddy=' + id + '; HttpOnly; Path=/; SameSite=Lax; Max-Age=34560000' +
+      (req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''));
+  }
+  return digest(id);
+}
+// Old senders can still see their read-only archive. No setup on new installs.
+function hasArchive(req) {
+  const old = process.env.SENDER_KEY;
+  return !!old && old.length >= 12 && crypto.timingSafeEqual(
+    Buffer.from(digest(old)), Buffer.from(digest(req.headers['x-archive'] || '')));
+}
 const send = (res, code, body, type = 'application/json') => {
-  res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store' });
+  res.writeHead(code, { 'X-Robots-Tag': 'noindex, nofollow', 'Content-Type': type, 'Cache-Control': 'no-store' });
   res.end(type === 'application/json' ? JSON.stringify(body) : body);
 };
 const readBody = (req) => new Promise((resolve) => {
@@ -162,8 +177,8 @@ const insertMessage = async (message, replacedId = null) => {
   if (!pool) return nextLocalMessageId++;
   const result = await pool.query(
     `WITH removed AS (DELETE FROM desk_buddy_messages WHERE id = $5)
-     INSERT INTO desk_buddy_messages (text, created_at, is_read, art, unlock_at) VALUES ($1, $2, FALSE, $3, $4) RETURNING id`,
-    [message.text, message.createdAt, message.art, message.unlockAt, replacedId],
+     INSERT INTO desk_buddy_messages (text, created_at, is_read, art, unlock_at, author) VALUES ($1, $2, FALSE, $3, $4, $6) RETURNING id`,
+    [message.text, message.createdAt, message.art, message.unlockAt, replacedId, message.author],
   );
   return Number(result.rows[0].id);
 };
@@ -190,7 +205,7 @@ const markRead = async (item) => {
       throw e;
     }
   }
-  alertPhone('Desk Buddy: she opened your note');
+  alertPhone('Desk Buddy: a note was opened');
 };
 
 // The screen font is ASCII only, so swap what phone keyboards add for plain characters.
@@ -199,19 +214,32 @@ const plainText = (value) => String(value || '')
   .normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
   .replace(/\s+/g, ' ').trim();
 
+// A single shared device needs a small burst allowance, even with many visitors.
+function burstLimit(max) {
+  const times = [];
+  return () => {
+    const now = Date.now();
+    while (times.length && now - times[0] >= 60000) times.shift();
+    if (times.length >= max) return true;
+    times.push(now);
+    return false;
+  };
+}
+const tooManyNotes = burstLimit(40);
+const tooManyReplies = burstLimit(16);
+
 const server = http.createServer(async (req, res) => {
   try {
     const route = `${req.method} ${req.url.split('?')[0]}`;
     if (route === 'GET /') {
       return send(res, 200, fs.readFileSync(path.join(__dirname, 'index.html')), 'text/html; charset=utf-8');
     }
-    if (req.method === 'GET' && PUBLIC_FILES[req.url.split('?')[0]]) {
+    if (req.method === 'GET' && Object.hasOwn(PUBLIC_FILES, req.url.split('?')[0])) {
       const [filePath, mime] = PUBLIC_FILES[req.url.split('?')[0]];
       return send(res, 200, fs.readFileSync(filePath), mime);
     }
-    const isDevice = route.includes('/api/device/');
-    if (!same(req.headers['x-key'], isDevice ? DEVICE_KEY : SENDER_KEY)) {
-      return send(res, 401, { error: 'wrong key' });
+    if (req.method === 'POST' && req.headers['sec-fetch-site'] === 'cross-site') {
+      return send(res, 403, { error: 'Send from the Desk Buddy website' });
     }
     const body = req.method === 'POST' ? await readBody(req) : {};
 
@@ -229,13 +257,14 @@ const server = http.createServer(async (req, res) => {
           if (!(when > Date.now() - 60000 && when < Date.now() + 366 * 86400000)) return send(res, 400, { error: 'Pick a time within the next year' });
           unlockAt = new Date(when).toISOString();
         }
-        const message = { id: 0, text, art, createdAt: new Date().toISOString(), read: false, unlockAt, readAt: null };
+        if (tooManyNotes()) return send(res, 429, { error: 'Lots of mail! Try again in a minute.' });
+        const message = { id: 0, author: writer(req, res), text, art, createdAt: new Date().toISOString(), read: false, unlockAt, readAt: null };
         let old = null;
         if (body.replaces) {
           old = db.messages.find((m) => m.id === Number(body.replaces));
-          if (!old) return send(res, 404, { error: 'That note no longer exists' });
+          if (!old || old.author !== message.author) return send(res, 404, { error: 'That note no longer exists' });
           if (pendingReads.has(old.id)) return send(res, 409, { error: 'Saving read receipt. Try again shortly.' });
-          if (old.read) return send(res, 409, { error: 'She already opened that note' });
+          if (old.read) return send(res, 409, { error: 'Someone already opened that note' });
           // A note she could already get keeps its place among the others.
           if (!unlockAt && visible().includes(old)) Object.assign(message, { createdAt: old.createdAt, unlockAt: old.unlockAt || null });
           db.messages.splice(db.messages.indexOf(old), 1);
@@ -253,9 +282,9 @@ const server = http.createServer(async (req, res) => {
       }
       case 'POST /api/message/delete': {
         const item = db.messages.find((m) => m.id === Number(body.id));
-        if (!item) return send(res, 404, { error: 'That note no longer exists' });
+        if (!item || item.author !== writer(req, res)) return send(res, 404, { error: 'That note no longer exists' });
         if (pendingReads.has(item.id)) return send(res, 409, { error: 'Saving read receipt. Try again shortly.' });
-        if (item.read) return send(res, 409, { error: 'She already opened that note' });
+        if (item.read) return send(res, 409, { error: 'Someone already opened that note' });
         db.messages.splice(db.messages.indexOf(item), 1);
         try {
           if (pool) await pool.query('DELETE FROM desk_buddy_messages WHERE id = $1', [item.id]);
@@ -269,7 +298,12 @@ const server = http.createServer(async (req, res) => {
       }
       case 'GET /api/status': {
         const { text, unread } = inbox();
-        return send(res, 200, { text, unread, messages: db.messages, taps: db.taps, lastSeen: db.lastSeen });
+        const me = writer(req, res), archive = hasArchive(req);
+        const messages = db.messages
+          .filter(m => m.author ? released(m) || m.author === me : archive)
+          .map(({ author, ...note }) => ({ ...note, mine: author === me, archived: !author }));
+        const taps = db.taps.filter(t => t.shared || archive);
+        return send(res, 200, { text, unread, messages, taps, lastSeen: db.lastSeen });
       }
       case 'GET /api/device/inbox':
         // The phone version polls too; only the real device counts as checked in.
@@ -292,11 +326,12 @@ const server = http.createServer(async (req, res) => {
       case 'POST /api/device/tap':
       case 'POST /api/simulation/tap': {
         const { kind } = body;
-        if (!Object.hasOwn(REPLIES, kind)) return send(res, 400, { error: 'unknown reply' });
+        if (typeof kind !== 'string' || !Object.hasOwn(REPLIES, kind)) return send(res, 400, { error: 'unknown reply' });
+        if (tooManyReplies()) return send(res, 429, { error: 'Please wait a minute before sending another reply.' });
         // Simulator gestures are only tests, so they never appear as her reply.
         const testing = route === 'POST /api/simulation/tap';
         if (!testing) {
-          db.taps = [{ at: new Date().toISOString(), kind }, ...db.taps].slice(0, 10);
+          db.taps = [{ at: new Date().toISOString(), shared: true, kind }, ...db.taps].slice(0, 10);
           await persistState();
         }
         const alert = alertPhone(`Desk Buddy${testing ? ' (test)' : ''}: ${REPLIES[kind]}`);

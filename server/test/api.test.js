@@ -1,6 +1,6 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { startServer, SENDER, DEVICE } = require('./helpers');
+const { startServer } = require('./helpers');
 
 let s;
 before(async () => { s = await startServer(); });
@@ -10,10 +10,31 @@ const post = async (text, extra = {}) => (await s.sender('/api/message', { text,
 const inbox = () => s.device('/api/device/inbox');
 const tomorrow = () => new Date(Date.now() + 86400000).toISOString();
 
-test('keys are checked and not interchangeable', async () => {
-  assert.equal((await s.call('/api/status', DEVICE)).status, 401);
-  assert.equal((await s.call('/api/device/inbox', SENDER)).status, 401);
-  assert.equal((await s.call('/api/message/delete', DEVICE, { id: 1 })).status, 401);
+test('anyone can send but another visitor cannot change a note or peek at a scheduled one', async () => {
+  const { id } = await s.call('/api/message', { text: 'hello' });
+  assert.equal((await s.note(id)).mine, false);
+  assert.equal((await s.sender('/api/message/delete', { id })).status, 404);
+  assert.equal((await s.sender('/api/message', { replaces: id, text: 'changed' })).status, 404);
+  const scheduled = await post('later', { unlockAt: tomorrow() });
+  const other = await s.call('/api/status');
+  assert.ok(!other.messages.some(m => m.id === scheduled));
+  assert.ok(other.messages.every(m => !('author' in m)));
+  assert.equal((await s.device('/api/device/inbox', undefined, { 'x-client': 'phone' })).id, id);
+  await s.device('/api/device/read', { id });
+});
+
+test('pre-sharing notes and replies stay out of public APIs', { skip: !!process.env.TEST_DATABASE_URL }, async () => {
+  const old = await startServer(true);
+  try {
+    const visitor = await old.sender('/api/status');
+    assert.deepEqual(visitor.messages, []);
+    assert.deepEqual(visitor.taps, []);
+    assert.equal((await old.device('/api/device/inbox')).id, 0);
+    const archive = await old.call('/api/status', undefined, { 'x-archive': 'archive-only' });
+    assert.equal(archive.messages[0].text, 'archive');
+    assert.equal(archive.messages[0].mine, false);
+    assert.equal(archive.taps.length, 1);
+  } finally { await old.stop(); }
 });
 
 test('phone polls do not count as the device checking in', async () => {
@@ -30,11 +51,17 @@ test('phone keyboard punctuation is kept and emoji are refused', async () => {
 });
 
 test('only the opened note is marked opened', async () => {
+  for (const m of (await s.sender('/api/status')).messages) {
+    if (!m.read && !m.unlockAt) await s.device('/api/device/read', { id: m.id });
+  }
   const older = await post('older');
   const newer = await post('newer');
   await s.device('/api/device/read', { id: newer });
   assert.equal((await s.note(older)).read, false);
   assert.ok((await s.note(newer)).readAt);
+  assert.equal((await inbox()).id, older);
+  await s.device('/api/device/read', { id: older });
+  assert.equal((await inbox()).id, newer);
   assert.equal((await inbox()).unread, false);
 });
 
@@ -106,7 +133,7 @@ test('one alert when she opens a note, without its text', async () => {
   await s.device('/api/device/read', { id });
   await s.device('/api/device/read', { id });
   await settle();
-  assert.deepEqual(s.alerts, ['Desk Buddy: she opened your note']);
+  assert.deepEqual(s.alerts, ['Desk Buddy: a note was opened']);
 });
 
 test('concurrent read receipts send one alert', async () => {
@@ -115,7 +142,7 @@ test('concurrent read receipts send one alert', async () => {
   const responses = await Promise.all(Array.from({ length: 8 }, () => s.device('/api/device/read', { id })));
   assert.ok(responses.every(r => r.status === 200));
   await settle();
-  assert.deepEqual(s.alerts, ['Desk Buddy: she opened your note']);
+  assert.deepEqual(s.alerts, ['Desk Buddy: a note was opened']);
 });
 
 test('a rejected Postgres receipt stays unread and can be retried', { skip: !process.env.TEST_DATABASE_URL }, async () => {
@@ -140,11 +167,11 @@ test('a rejected Postgres receipt stays unread and can be retried', { skip: !pro
   await settle();
   await s.restart();
   assert.ok((await s.note(id)).readAt);
-  assert.deepEqual(s.alerts, ['Desk Buddy: she opened your note']);
+  assert.deepEqual(s.alerts, ['Desk Buddy: a note was opened']);
 });
 
-test('removed or unknown replies are refused', async () => {
-  for (const kind of ['love', 'nonsense', undefined]) {
+test('malformed or unknown replies are refused', async () => {
+  for (const kind of [['love'], 'nonsense', undefined]) {
     assert.equal((await s.device('/api/device/tap', { kind })).status, 400);
   }
 });

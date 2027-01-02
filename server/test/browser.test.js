@@ -1,6 +1,6 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { startServer, SENDER, DEVICE } = require('./helpers');
+const { startServer } = require('./helpers');
 
 let chromium;
 try { ({ chromium } = require('playwright')); } catch {}
@@ -13,24 +13,23 @@ before(async () => {
   s = await startServer();
   browser = await chromium.launch();
   context = await browser.newContext({ serviceWorkers: 'block' });
+  await context.addCookies([{ name: 'buddy', value: s.cookie.split('=')[1], url: s.url }]);
   // Outside fonts and libraries are not needed and may be unreachable.
   await context.route((u) => u.hostname !== '127.0.0.1', (r) => r.abort());
 });
 after(async () => { await browser?.close(); await s?.stop(); });
 
-const open = async (route, storeKey, value) => {
+const open = async (route) => {
   const page = await context.newPage();
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto(s.url + route);
-  await page.evaluate(([k, v]) => localStorage.setItem(k, v), [storeKey, value]);
-  await page.reload();
   return page;
 };
 const post = async (text) => (await s.sender('/api/message', { text })).id;
 
 test('website: previewing a note does not mark it as seen', { skip }, async () => {
   const id = await post('for her eyes');
-  const page = await open('/', 'desk-buddy-sender-key', SENDER);
+  const page = await open('/');
   await page.waitForSelector('#history article');
   await page.evaluate(() => { simHold(); simHold(); });
   await page.waitForTimeout(3600);
@@ -41,7 +40,7 @@ test('website: previewing a note does not mark it as seen', { skip }, async () =
 
 test('website: edit and delete an unopened note', { skip }, async () => {
   const id = await post('mistkae');
-  const page = await open('/', 'desk-buddy-sender-key', SENDER);
+  const page = await open('/');
   await page.click(`[data-edit="${id}"]`);
   assert.equal(await page.inputValue('#text'), 'mistkae');
   await page.fill('#text', 'mistake fixed');
@@ -59,7 +58,7 @@ test('website: edit and delete an unopened note', { skip }, async () => {
 
 test('website: a note opened during an edit is not overwritten', { skip }, async () => {
   const id = await post('she is quick');
-  const page = await open('/', 'desk-buddy-sender-key', SENDER);
+  const page = await open('/');
   await page.click(`[data-edit="${id}"]`);
   await s.device('/api/device/read', { id });
   await page.fill('#text', 'too late');
@@ -74,7 +73,7 @@ test('website: a note opened during an edit is not overwritten', { skip }, async
 test('website: shows her replies, newest first', { skip }, async () => {
   await s.device('/api/device/tap', { kind: 'miss' });
   await s.device('/api/device/tap', { kind: 'busy' });
-  const page = await open('/', 'desk-buddy-sender-key', SENDER);
+  const page = await open('/');
   await page.waitForSelector('#replies time');
   const rows = await page.locator('#replies li span').allInnerTexts();
   assert.deepEqual(rows.slice(0, 2), ["don't call me", 'miss you']);
@@ -82,7 +81,7 @@ test('website: shows her replies, newest first', { skip }, async () => {
 });
 
 test('website: sad eyes return to normal', { skip }, async () => {
-  const page = await open('/', 'desk-buddy-sender-key', SENDER);
+  const page = await open('/');
   const moods = await page.evaluate(() => {
     const now = Date.now();
     Object.assign(state, { screen: 'EYES', mood: 'NORMAL', lastTouchAt: now - 60000 });
@@ -111,7 +110,7 @@ const hold = async (page) => {
 const pick = async (page, item) => { await hold(page); await page.click(`[data-do="${item}"]`); };
 
 test('website: hold opens the menu, tap moves, hold chooses', { skip }, async () => {
-  const page = await open('/', 'desk-buddy-sender-key', SENDER);
+  const page = await open('/');
   await page.goto(s.url + '/#preview');
   await page.evaluate(() => { state.screen = 'EYES'; simHold(); simTap(); });
   assert.match(await page.innerText('#screen'), /Miss you/);
@@ -123,7 +122,7 @@ test('website: hold opens the menu, tap moves, hold chooses', { skip }, async ()
 test('phone: leaving or touching while a note loads shows nothing', { skip }, async () => {
   const id = await post('private words');
   for (const interrupt of [leave, (page) => page.mouse.click(100, 100)]) {
-    const page = await open('/pocket', 'pocket-key', DEVICE);
+    const page = await open('/pocket');
     await page.route('**/api/device/inbox', async (r) => { await new Promise((done) => setTimeout(done, 1500)); await r.continue(); });
     await pick(page, 'note');
     await page.waitForTimeout(300);
@@ -135,24 +134,21 @@ test('phone: leaving or touching while a note loads shows nothing', { skip }, as
   }
 });
 
-test('phone: opens the note from the menu, and reports a wrong key', { skip }, async () => {
+test('phone: opens the note directly without setup', { skip }, async () => {
   const id = await post('hello you');
-  const page = await open('/pocket', 'pocket-key', DEVICE);
+  const page = await open('/pocket');
   await pick(page, 'note');
   await page.waitForSelector('#note', { state: 'visible' });
   assert.match(await page.innerText('#note'), /hello you/);
   await page.waitForTimeout(300);
   assert.equal((await s.note(id)).read, true);
-  await page.evaluate(() => { hide(); localStorage.setItem('pocket-key', 'wrong-key-123456'); });
-  await pick(page, 'note');
-  await page.waitForSelector('#mark:has-text("wrong key")');
-  assert.equal(await page.isVisible('#note'), false);
+  assert.equal(await page.locator('input[type=password]').count(), 0);
   await page.close();
 });
 
 test('phone: menu replies are sent, and setup is in the menu', { skip }, async () => {
-  const page = await open('/pocket', 'pocket-key', DEVICE);
-  for (const kind of ['miss', 'call', 'busy']) {
+  const page = await open('/pocket');
+  for (const kind of ['miss', 'call', 'busy', 'love']) {
     await pick(page, kind);
     await page.waitForSelector('#eyes.happy');
     assert.equal((await s.sender('/api/status')).taps[0].kind, kind);
@@ -164,7 +160,7 @@ test('phone: menu replies are sent, and setup is in the menu', { skip }, async (
 });
 
 test('phone: tap shows the eyes, and leaving closes eyes and menu', { skip }, async () => {
-  const page = await open('/pocket', 'pocket-key', DEVICE);
+  const page = await open('/pocket');
   await page.mouse.click(100, 100);
   await page.waitForSelector('#eyes', { state: 'visible' });
   await page.mouse.click(100, 100);
@@ -177,55 +173,53 @@ test('phone: tap shows the eyes, and leaving closes eyes and menu', { skip }, as
   await page.close();
 });
 
-test('forget clears history, replies and edits even with a sync in flight', { skip }, async () => {
-  const id = await post('clear this note');
-  const page = await open('/', 'desk-buddy-sender-key', SENDER);
-  await page.click('[data-edit="' + id + '"]');
-  let release;
-  const gate = new Promise(resolve => { release = resolve; });
-  await page.route('**/api/status', async route => { await gate; await route.continue(); });
-  const requested = page.waitForRequest('**/api/status');
-  const delayed = page.evaluate(() => refresh());
-  await requested;
-  await page.click('#forget');
-  release();
-  await delayed;
-  assert.equal(await page.locator('#history article, #replies li').count(), 0);
-  assert.equal(await page.inputValue('#text'), '');
-  assert.equal(await page.evaluate(() => newestNote()), null);
+test('new visitor on mobile sends an animated greeting and can edit it', { skip }, async () => {
+  const page = await browser.newPage({ viewport: {width: 360, height: 760} });
+  await page.route(u => u.hostname !== '127.0.0.1', r => r.abort());
+  await page.goto(s.url);
+  assert.equal(await page.locator('input[type=password]').count(), 0);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.click('#ideas button:has-text("Morning")');
+  await page.click('[data-time=morning]');
+  assert.match(await page.inputValue('#unlock'), /T08:00$/);
+  await page.click('[data-time=now]');
+  assert.equal(await page.inputValue('#unlock'), '');
+  await page.click('#sendButton');
+  await page.waitForSelector('#out.ok');
+  const latest = await s.device('/api/device/inbox');
+  assert.match(latest.text, /sunshine/);
+  assert.equal(latest.art.length, 128);
+  await page.waitForSelector('[data-edit="' + latest.id + '"]');
   await page.close();
 });
 
 test('simulated offline replies do not contact Telegram and focus expires away from the timer', { skip }, async () => {
-  const page = await open('/#preview', 'desk-buddy-sender-key', SENDER);
+  const page = await open('/#preview');
   let requests = 0;
   page.on('request', r => { if (r.url().endsWith('/api/simulation/tap')) requests++; });
   await page.click('#offlineToggle');
   await page.evaluate(() => { for (const index of [1, 2, 3]) choose(index); });
   assert.match(await page.innerText('#simStatus'), /No test alert sent/);
   assert.equal(requests, 0);
-  await page.evaluate(() => { choose(7); simTap(); state.timerEnd = Date.now() - 1; drawScreen(); simHold(); });
-  assert.equal(await page.innerText('.menulist span:nth-child(8)'), 'Focus');
+  await page.evaluate(() => { choose(8); simTap(); state.timerEnd = Date.now() - 1; drawScreen(); simHold(); });
+  assert.equal(await page.innerText('.menulist span:nth-child(9)'), 'Focus');
   assert.match(await page.innerText('#simStatus'), /Take a break/);
   await page.close();
 });
 
-test('phone: clearing the device key prevents reopening a loaded note', { skip }, async () => {
-  await post('private after logout');
-  const page = await open('/pocket', 'pocket-key', DEVICE);
-  await page.waitForSelector('#mark:has-text("·")');
+test('phone: optional start date enables Our days', { skip }, async () => {
+  const page = await open('/pocket');
   await pick(page, 'settings');
-  await page.fill('#key', '');
+  await page.fill('#since', '2020-01-01');
   await page.click('#setup button');
-  await pick(page, 'note');
-  assert.equal(await page.isVisible('#note'), false);
-  assert.equal(await page.evaluate(() => inbox), null);
+  await pick(page, 'days');
+  assert.match(await page.innerText('#note'), /days of us/);
   await page.close();
 });
 
 test('phone: inbox updates keep the open drawing and text together and retry failed receipts', { skip }, async () => {
   const { id } = await s.sender('/api/message', { text: 'first picture', art: 'f'.repeat(64) });
-  const page = await open('/pocket', 'pocket-key', DEVICE);
+  const page = await open('/pocket');
   await page.route('**/api/device/read', r => r.fulfill({ status: 500 }), { times: 1 });
   await pick(page, 'note');
   await page.waitForSelector('#note');
@@ -241,7 +235,7 @@ test('phone: inbox updates keep the open drawing and text together and retry fai
 });
 
 test('phone: landscape menu starts at Note and scrolls to Close', { skip }, async () => {
-  const page = await open('/pocket', 'pocket-key', DEVICE);
+  const page = await open('/pocket');
   await page.setViewportSize({ width: 740, height: 360 });
   await page.evaluate(() => localStorage.setItem('pocket-since', '2020-01-01'));
   await hold(page);
@@ -252,7 +246,7 @@ test('phone: landscape menu starts at Note and scrolls to Close', { skip }, asyn
 });
 
 test('draft preview keeps the animated art and schedule local', { skip }, async () => {
-  const page = await open('/', 'desk-buddy-sender-key', SENDER);
+  const page = await open('/');
   await page.setViewportSize({ width: 360, height: 740 });
   const posts = [];
   page.on('request', r => { if (r.method() === 'POST') posts.push(r.url()); });
@@ -274,24 +268,18 @@ test('history combines search with scheduled, opened and drawing filters', { ski
   await s.device('/api/device/read', { id });
   await s.sender('/api/message', { text: 'Moon tomorrow', unlockAt: new Date(Date.now()+86400000).toISOString() });
   await s.sender('/api/message', { text: 'Moon art', art: 'f'.repeat(64) });
-  const page = await open('/', 'desk-buddy-sender-key', SENDER);
+  const page = await open('/');
   await page.waitForSelector('#history article');
   await page.fill('#searchNotes', 'MOON');
   for (const [filter, expected] of [['scheduled','Moon tomorrow'],['opened','Moon tonight'],['unopened','Moon art'],['drawing','Moon art']]) {
     await page.selectOption('#noteFilter', filter);
     assert.deepEqual(await page.locator('#history article p').allInnerTexts(), [expected]);
   }
-  await page.click('#forget');
-  assert.equal(await page.inputValue('#searchNotes'), '');
   await page.close();
 });
 
-test('phone guides setup and distinguishes a saved reply from a confirmed alert', { skip }, async () => {
-  const page = await open('/pocket', 'pocket-key', '');
-  await pick(page, 'note');
-  await page.waitForSelector('#setup');
-  await page.fill('#key', DEVICE);
-  await page.click('#setup button');
+test('phone distinguishes a saved reply from a confirmed alert', { skip }, async () => {
+  const page = await open('/pocket');
   s.rejectAlerts(true);
   try {
     await pick(page, 'miss');

@@ -51,7 +51,7 @@ const uint16_t PALETTE[] = { rgb(0x000000), rgb(0xFFE3EC), rgb(0x7FD8FF), rgb(0x
 
 enum Screen { EYES, CLOCK, WEATHER, TIMER, SECRET, DAYS, MENU };
 // The one menu: hold to open, tap for the next item, hold to choose it.
-enum Item { M_NOTE, M_MISS, M_CALL, M_NOCALL, M_DAYS, M_CLOCK, M_WEATHER, M_FOCUS, M_CLOSE, M_COUNT };
+enum Item { M_NOTE, M_MISS, M_CALL, M_NOCALL, M_LOVE, M_DAYS, M_CLOCK, M_WEATHER, M_FOCUS, M_CLOSE, M_COUNT };
 int menuIndex = 0;
 enum Mood { NORMAL, HAPPY, ANGRY, SAD };
 Screen screen = EYES;
@@ -60,6 +60,7 @@ Mood mood = NORMAL;
 // Shared with the network task, guarded by lock
 SemaphoreHandle_t lock;
 String message = "";
+String openText, openArt;  // Snapshot so a sync cannot change an open note.
 String art = "";            // 16x16 drawing as hex, 64 characters per frame
 long messageId = 0;
 bool unread = false;
@@ -126,7 +127,6 @@ bool request(const char* path, const String* body, String& out) {
   bool ok = url.startsWith("https") ? http.begin(tls, url) : http.begin(plain, url);
   if (!ok) return false;
   http.setTimeout(8000);
-  http.addHeader("x-key", DEVICE_KEY);
   http.addHeader("Content-Type", "application/json");
   int code = body ? http.POST(*body) : http.GET();
   if (code == 200) out = http.getString();
@@ -221,6 +221,8 @@ void openNote() {
   screen = SECRET;
   secretAt = millis();
   xSemaphoreTake(lock, portMAX_DELAY);
+  openText = message;
+  openArt = art;
   if (unread) { unread = false; readId = messageId; }
   xSemaphoreGive(lock);
 }
@@ -232,6 +234,7 @@ void choose(int item) {
     case M_NOTE:    openNote(); break;
     case M_MISS:    queueReply("miss"); break;
     case M_CALL:    queueReply("call"); break;
+    case M_LOVE:    queueReply("love"); break;
     case M_NOCALL:  queueReply("busy"); break;
     case M_DAYS:    screen = DAYS; break;
     case M_CLOCK:   screen = CLOCK; break;
@@ -388,7 +391,13 @@ void drawEyes() {
   } else if (mood == HAPPY) {
     thickLine(32, 122, 66, 92, 8, C_PINK);  thickLine(66, 92, 100, 122, 8, C_PINK);
     thickLine(140, 122, 174, 92, 8, C_PINK); thickLine(174, 92, 208, 122, 8, C_PINK);
-    heart(120, 160, 7);
+    // Rosy cheeks, a beating heart and two little rising hearts.
+    for (int x : {42, 198}) gfx.fillRoundRect(x - 13, 141, 26, 9, 4, C_PINK);
+    heart(120, 157, (now - moodAt) % 900 < 300 ? 10 : 8);
+    for (int side : {-1, 1}) {
+      int rise = ((now - moodAt + (side > 0 ? 600 : 0)) % 1500) / 25;
+      heart(120 + side * (48 + rise / 2), 76 - rise, 5 - rise / 18, C_PINK);
+    }
   } else {
     uint8_t colour = mood == ANGRY ? C_ANGRY : mood == SAD ? C_SAD : C_EYE;
     gfx.fillRoundRect(26 + ex, 62 + ey, 82, 100, 28, colour);
@@ -484,7 +493,7 @@ void wrapped(const String& text, unsigned long elapsed) {
 }
 
 // Draws the current 16x16 frame scaled 11x in the middle of the screen.
-void drawArt() {
+void drawArt(const String& art) {
   int frames = art.length() / 64;
   if (frames < 1) return;
   int start = ((millis() / 400) % frames) * 64;
@@ -498,12 +507,12 @@ void drawArt() {
 // All items at once, the chosen one highlighted.
 void drawMenu() {
   const char* labels[M_COUNT] = { unread ? "Note *" : "Note", "Miss you", "Call me", "Don't call me",
-    "Our days", "Clock", "Weather", timerOn ? "Stop focus" : "Focus", "Close" };
+    "Love you", "Our days", "Clock", "Weather", timerOn ? "Stop focus" : "Focus", "Close" };
   for (int i = 0; i < M_COUNT; i++) {
-    int top = 1 + i * 24;
+    int top = 1 + i * 21;
     bool chosen = i == menuIndex;
-    if (chosen) gfx.fillRoundRect(24, top, 192, 24, 8, C_PINK);
-    centre(labels[i], top + 18, chosen ? C_BLACK : C_TEXT);
+    if (chosen) gfx.fillRoundRect(24, top, 192, 21, 8, C_PINK);
+    centre(labels[i], top + 16, chosen ? C_BLACK : C_TEXT, &FreeSans9pt7b);
   }
   centre("tap: next   hold: ok", 235, C_GREY, &FreeSans9pt7b);
 }
@@ -522,22 +531,22 @@ void drawClock(const tm& t, bool synced) {
 void drawSecret(const tm& t, bool synced) {
   int beat = (millis() / 400) % 2;
   unsigned long shown = millis() - secretAt;
-  bool anniv = synced && t.tm_mon + 1 == ANNIV_MONTH && t.tm_mday == ANNIV_DAY;
+  bool anniv = synced && ANNIV_YEAR > 0 && t.tm_mon + 1 == ANNIV_MONTH && t.tm_mday == ANNIV_DAY;
   bool bday  = synced && t.tm_mon + 1 == BDAY_MONTH && t.tm_mday == BDAY_DAY;
   if (shown < 3000) {
     heart(120, 80, 36 + beat * 6);
     if (anniv) centre("Happy anniversary", 218, C_PINK);
     else if (bday) centre("Happy birthday", 218, C_PINK);
+    else if (synced && t.tm_mon == 1 && t.tm_mday == 14)
+      centre("Happy Valentine's Day", 214, C_PINK, &FreeSans9pt7b);
     return;
   }
-  xSemaphoreTake(lock, portMAX_DELAY);
-  if (art.length() && (!message.length() || shown < 7000)) {
-    drawArt();                       // drawing first, then the words
+  if (openArt.length() && (!openText.length() || shown < 7000)) {
+    drawArt(openArt);
   } else {
     heart(120, 24, 10 + beat * 2);
-    wrapped(message.length() ? message : String("Missing you"), shown - (art.length() ? 7000 : 3000));
+    wrapped(openText.length() ? openText : String("Missing you"), shown - (openArt.length() ? 7000 : 3000));
   }
-  xSemaphoreGive(lock);
 }
 
 // Whole days from today to the next month/day (0 = today).

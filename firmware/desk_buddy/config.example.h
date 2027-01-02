@@ -2,7 +2,6 @@
 #pragma once
 
 #define SERVER_URL   "https://your-app.onrender.com"   // no slash at the end
-#define DEVICE_KEY   "same-as-DEVICE_KEY-on-server"
 
 #define ANNIV_YEAR   0      // year you got together, e.g. 2024 (0 hides the day count)
 #define ANNIV_MONTH  1

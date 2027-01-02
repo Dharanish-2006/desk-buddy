@@ -17,14 +17,19 @@ body{height:100dvh;background:#000;color:#eee;font-family:system-ui,sans-serif;o
 #date{color:#888;font-size:16px}
 #note .heart{display:block;color:#ff5c8a;font-size:34px;margin-bottom:8px}
 #mark{height:20px;color:#aaa;font-size:14px}
-#note{color:#ffe3ec;font-size:24px;line-height:1.4;overflow-wrap:anywhere;max-width:100%}
-canvas{width:192px;height:192px;image-rendering:pixelated}
+#note{color:#ffe3ec;font-size:clamp(16px,3.3dvh,24px);line-height:1.4;overflow-wrap:anywhere;max-width:100%}
+canvas{width:min(192px,34dvh);height:min(192px,34dvh);image-rendering:pixelated}
 #eyes{--eye:#7fd8ff;display:flex;gap:8vw;transform:translate(calc(var(--lx,0)*6vw),calc(var(--ly,0)*4vh));transition:transform .25s ease-out}
 #eyes.happy{--eye:#ff8fb3}
 #eyes i{position:relative;width:30vw;max-width:130px;aspect-ratio:5/4;background:var(--eye);border-radius:28px;animation:blink 4s infinite}
 #eyes b{position:absolute;top:50%;left:50%;width:34%;aspect-ratio:1;border-radius:50%;background:#000;transform:translate(calc(-50% + var(--lx,0)*70%),calc(-50% + var(--ly,0)*55%));transition:transform .25s ease-out}
 #eyes.happy i{background:none;border:12px solid transparent;border-top-color:var(--eye);border-radius:50%;animation:none}
 #eyes.happy b{display:none}
+#eyes.happy:after{content:"♥";position:absolute;left:50%;translate:-50%;bottom:5%;color:#ff628c;font-size:clamp(32px,10vw,64px);animation:pulse .9s ease-in-out infinite}
+#eyes.happy i:after{content:"";position:absolute;background:#ff99ae;width:35%;height:10px;top:50%;left:32%;border-radius:100%}
+@keyframes pulse{50%{scale:1.22}}
+#eyes{position:relative}
+@media(prefers-reduced-motion:reduce){#eyes.happy:after{animation:none}}
 @keyframes blink{0%,94%,100%{transform:scaleY(1)}97%{transform:scaleY(.08)}}
 @media (prefers-reduced-motion:reduce){#eyes i{animation:none}#eyes,#eyes b{transition:none}}
 [hidden]{display:none!important}
@@ -50,13 +55,13 @@ input,button{display:block;width:100%;font:inherit;padding:10px;margin-top:5px;b
   <button type="button" data-do="miss">Miss you</button>
   <button type="button" data-do="call">Call me</button>
   <button type="button" data-do="busy">Don't call me</button>
+  <button type="button" data-do="love">Love you ♥</button>
   <button type="button" data-do="days">Our days</button>
   <button type="button" data-do="settings">Settings</button>
   <button type="button" data-do="close">Close</button>
 </nav>
 <dialog id="setup">
-  <form method="dialog">
-    <label>Device key<input id="key" type="password" autocomplete="off" placeholder="Enter once on this phone"></label>
+  <form method="dialog" id="dates">
     <label>Start date (optional)<input id="since" type="date"></label>
     <button>Save</button>
   </form>
@@ -70,25 +75,25 @@ const store = { get: (k) => { try { return localStorage.getItem(k) || ''; } catc
 let turn = 0; // changes on every hide or touch, so a slow load cannot show a note late
 let eyesTimer, happyTimer;
 let inbox = null, open = false, hideTimer, menuTimer, downAt = 0, longTimer, ignore = false;
-let openArt = '', keyVersion = 0;
+let openArt = '';
+try { localStorage.removeItem('pocket-key'); } catch {}
 const receipts = new Set();
 const sending = new Set();
 async function sendReceipt(id) {
   if (sending.has(id)) return;
-  const version = keyVersion;
   sending.add(id);
   try {
     await api('read', { id });
-    if (version === keyVersion) receipts.delete(id);
+    receipts.delete(id);
   } catch {
-    // Retry on the next sync while this key is still active.
+    // Retry on the next sync.
   } finally {
-    if (version === keyVersion) sending.delete(id);
+    sending.delete(id);
   }
 }
 
 const api = async (path, body) => {
-  const r = await fetch('/api/device/' + path, { method: body ? 'POST' : 'GET', headers: { 'x-key': store.get('pocket-key'), 'x-client': 'phone' }, body: body && JSON.stringify(body) });
+  const r = await fetch('/api/device/' + path, { method: body ? 'POST' : 'GET', headers: { 'x-client': 'phone' }, body: body && JSON.stringify(body) });
   if (!r.ok) throw new Error(r.status);
   return r.json();
 };
@@ -155,29 +160,15 @@ function show(text, art) {
   $('mark').textContent = '';
   hideTimer = setTimeout(hide, 15000);
 }
-function clearInbox() {
-  keyVersion++;
-  clearTimeout(markTimer); markTimer = null;
-  inbox = null;
-  receipts.clear();
-  sending.clear();
-  hide();
-  noteButton().textContent = 'Note';
-}
 async function sync() {
-  const key = store.get('pocket-key'), version = keyVersion;
-  if (!key) return 'missing';
   if (document.hidden) return;
   for (const id of receipts) sendReceipt(id);
   try {
     const latest = await api('inbox');
-    if (version !== keyVersion || key !== store.get('pocket-key')) return;
     inbox = latest;
     if (!open) dot();
     return 'ok';
   } catch (e) {
-    if (version !== keyVersion) return;
-    if (e.message === '401') clearInbox();
     return e.message;
   }
 }
@@ -185,9 +176,7 @@ async function reveal() {
   const mine = turn;
   const result = await sync();
   if (document.hidden) return;
-  if (result === '401') return mark('✕ wrong key', 4000);
   if (mine !== turn) return;
-  if (result === 'missing') return mark('Enter a key in Settings', 3000);
   if (result !== 'ok') return mark('✕ offline', 3000);
   if (!inbox?.id) return show('♥', '');
   show(inbox.text ? '♥ ' + inbox.text : '', inbox.art);
@@ -202,7 +191,7 @@ function days() {
   show(Math.max(0, Math.round((today - Date.UTC(y, m - 1, d)) / 864e5)) + ' days of us · ' + Math.round((next - today) / 864e5) + ' to the next anniversary', '');
 }
 function openSetup() {
-  $('key').value = store.get('pocket-key'); $('since').value = store.get('pocket-since'); $('setup').showModal();
+  $('since').value = store.get('pocket-since'); $('setup').showModal();
 }
 const noteButton = () => $('menu').querySelector('[data-do="note"]');
 function closeMenu() { clearTimeout(menuTimer); $('menu').hidden = true; }
@@ -217,17 +206,17 @@ function openMenu() {
 let pendingReply = false;
 async function sendReply(kind) {
   if (pendingReply) return;
-  const version = keyVersion, mine = turn;
+  const mine = turn;
   pendingReply = true;
   showEyes();
   mark('Sending…', 10000);
   try {
     const { telegram } = await api('tap', { kind });
-    if (version !== keyVersion || mine !== turn) return;
+    if (mine !== turn) return;
     if (!$('eyes').hidden) happy();
     mark(telegram === 'accepted' ? '✓ Sent' : 'Reply saved · Alert unconfirmed', 3000);
   } catch (e) {
-    if (version === keyVersion && mine === turn) mark(e.message === '401' ? '✕ wrong key' : 'Could not confirm reply', 3000);
+    if (mine === turn) mark(e.message === '429' ? 'Try again in a minute' : 'Could not confirm reply', 3000);
   } finally {
     pendingReply = false;
   }
@@ -236,7 +225,7 @@ function choose(what) {
   closeMenu();
   if (what === 'days') return days();
   if (what === 'close') return;
-  if (what === 'settings' || !store.get('pocket-key')) return openSetup();
+  if (what === 'settings') return openSetup();
   if (what === 'note') return reveal();
   sendReply(what);
 }
@@ -256,19 +245,8 @@ face.addEventListener('pointerup', (e) => {
 });
 face.addEventListener('pointercancel', () => { clearTimeout(longTimer); downAt = 0; });
 face.addEventListener('contextmenu', (e) => e.preventDefault());
-$('setup').addEventListener('close', () => {
-  const key = $('key').value.trim();
-  if (key !== store.get('pocket-key')) clearInbox();
-  store.set('pocket-key', key); store.set('pocket-since', $('since').value);
-  if (!key) return mark('Key cleared');
-  sync().then((r) => { if (r) mark(r === 'ok' ? '✓' : r === '401' ? '✕ wrong key' : '✕ offline', 3000); });
-});
-window.addEventListener('storage', e => {
-  if (e.key === 'pocket-key' || e.key === null) {
-    clearInbox();
-    $('key').value = store.get('pocket-key');
-    sync();
-  }
+$('dates').addEventListener('submit', () => {
+  store.set('pocket-since', $('since').value);
 });
 // Leaving the app hides the note at once.
 document.addEventListener('visibilitychange', () => { if (document.hidden) hide(); else sync(); });
