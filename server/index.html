@@ -133,7 +133,7 @@ footer{border-top:1px solid var(--line);padding:22px 0 30px;color:var(--muted);f
 <div class="field"><div class="controls"><button id="short" class="primary">Tap</button><button id="hold">Hold 1 second</button><button id="sadnow">Make it sleepy</button><button id="demo">Load sample note</button><button id="offlineToggle" class="quiet wide">Simulate offline</button></div></div>
 <div class="field"><label class="label" for="since">Together since <span>for the day counter</span></label><input id="since" type="date"></div>
 </div>
-<div id="controls"><h2>Touch controls</h2><p class="hint">Only two actions: tap, and hold for about 1 second. Any touch hides an open note.</p><dl class="gestures"><div><dt>Hold</dt><dd>Opens the menu.</dd></div><div><dt>Tap in the menu</dt><dd>Moves to the next item.</dd></div><div><dt>Hold in the menu</dt><dd>Chooses the item.</dd></div><div><dt>Menu items</dt><dd>Note, Miss you, Call me, Don't call me, Our days, Clock, Weather, Focus, Close.</dd></div><div><dt>Tap the face</dt><dd>Happy eyes. Three quick taps make them angry.</dd></div><div><dt>Leave it 60 seconds</dt><dd>Eyes turn sleepy.</dd></div></dl></div>
+<div id="controls"><p id="simStatus" class="status" role="status"></p><h2>Touch controls</h2><p class="hint">Only two actions: tap, and hold for about 1 second. Any touch hides an open note.</p><dl class="gestures"><div><dt>Hold</dt><dd>Opens the menu.</dd></div><div><dt>Tap in the menu</dt><dd>Moves to the next item.</dd></div><div><dt>Hold in the menu</dt><dd>Chooses the item.</dd></div><div><dt>Menu items</dt><dd>Note, Miss you, Call me, Don't call me, Our days, Clock, Weather, Focus, Close.</dd></div><div><dt>Tap the face</dt><dd>Happy eyes. Three quick taps make them angry.</dd></div><div><dt>Leave it 60 seconds</dt><dd>Eyes turn sleepy.</dd></div></dl></div>
 </div></section>
 
 <section class="view" id="build" aria-labelledby="h-build">
@@ -163,7 +163,7 @@ footer{border-top:1px solid var(--line);padding:22px 0 30px;color:var(--muted);f
 </tbody></table></div></div>
 <div class="manual-section"><h3>Desk Buddy specification</h3><div class="specs"><div class="spec"><strong>ESP32-C3</strong><span>Wi-Fi microcontroller</span></div><div class="spec"><strong>240 × 240 colour</strong><span>1.3 inch ST7789 over SPI</span></div><div class="spec"><strong>TTP223</strong><span>Capacitive touch input</span></div><div class="spec"><strong>USB-C</strong><span>5V power for this version</span></div></div></div>
 </div></details>
-<details class="fold" id="firmware"><summary><h2>Firmware</h2><span>Read or download</span></summary><div class="fold-body"><p class="hint">Your keys are not part of the source code.</p><div class="row"><a class="btn primary" href="/firmware/desk_buddy/desk_buddy.ino" download>Download firmware</a><button id="showCode">View source</button><button id="copyCode">Copy</button></div><pre id="codeBox" class="codebox hidden">Loading</pre></div></details>
+<details class="fold" id="firmware"><summary><h2>Firmware</h2><span>Read or download</span></summary><div class="fold-body"><p class="hint">For the 4 MB ESP32-C3, select Minimal SPIFFS (1.9 MB app) in the Arduino IDE partition settings. Your keys are not part of the source code.</p><div class="row"><a class="btn primary" href="/firmware/desk_buddy/desk_buddy.ino" download>Download firmware</a><button id="showCode">View source</button><button id="copyCode">Copy</button></div><pre id="codeBox" class="codebox hidden">Loading</pre></div></details>
 </section>
 </main>
 <footer>Made for small moments between two people.</footer>
@@ -172,8 +172,31 @@ footer{border-top:1px solid var(--line);padding:22px 0 30px;color:var(--muted);f
 <script>
 const $=id=>document.getElementById(id), KEY_STORE='desk-buddy-sender-key';
 $('key').value=localStorage.getItem(KEY_STORE)||'';
-$('key').addEventListener('input',()=>localStorage.setItem(KEY_STORE,$('key').value));
-$('forget').onclick=()=>{localStorage.removeItem(KEY_STORE);$('key').value='';$('out').textContent='Saved key cleared from this browser.';};
+let senderVersion=0;
+function clearSenderData(){
+ senderVersion++;
+ state.messages=[];state.sampleMode=false;
+ if(state.screen==='SECRET')state.screen='EYES';
+ if(editing!==null)setComposer(null);
+ $('history').textContent='Enter your sender key, then Sync to see your notes.';
+ $('replies').replaceChildren();
+ for(const id of ['deviceStatus','simStatus','out'])$(id).textContent='';
+ $('artPreview').classList.add('hidden');
+ $('artPreview').getContext('2d').clearRect(0,0,16,16);
+ delete $('screen').dataset.art;
+ drawScreen();
+}
+$('key').addEventListener('input',()=>{
+ if(localStorage.getItem(KEY_STORE))clearSenderData();
+ localStorage.setItem(KEY_STORE,$('key').value);
+});
+$('forget').onclick=()=>{
+ localStorage.removeItem(KEY_STORE);$('key').value='';
+ clearSenderData();say('Saved key cleared from this browser.','');
+};
+window.addEventListener('storage',e=>{
+ if(e.key===KEY_STORE||e.key===null){$('key').value=localStorage.getItem(KEY_STORE)||'';clearSenderData();}
+});
 const api=async(url,opts={})=>{const r=await fetch(url,{...opts,headers:{'x-key':$('key').value,...(opts.headers||{})}});const data=await r.json();if(!r.ok)throw new Error(data.error||`Request failed (${r.status})`);return data;};
 const escapeHtml=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const niceTime=t=>t?new Date(t).toLocaleString():'never';
@@ -184,8 +207,14 @@ $('since').onchange=()=>localStorage.setItem('desk-buddy-since',$('since').value
 const REPLIES={miss:'miss you',call:'call me when you can',busy:"don't call me"};
 const lastReply=t=>!t?'none yet':(REPLIES[t.kind]||'a tap')+', '+niceTime(t.at||t);
 async function sendSimulatedReply(kind){
- try{await api('/api/simulation/tap',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind})});$('deviceStatus').textContent='Test alert “'+REPLIES[kind]+'” sent to Telegram.';}
- catch(e){$('deviceStatus').textContent=e.message==='wrong key'?'Enter your sender key to send simulator gestures to Telegram.':'Telegram gesture failed: '+e.message;}
+ const status=$('simStatus'),version=senderVersion;
+ if(state.forcedOffline||!navigator.onLine){status.textContent='Offline. No test alert sent.';return;}
+ try{
+  await api('/api/simulation/tap',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind})});
+  if(version===senderVersion)status.textContent='Test alert requested for “'+REPLIES[kind]+'”.';
+ }catch(e){
+  if(version===senderVersion)status.textContent=e.message==='wrong key'?'Enter your sender key on Write to send a test alert.':'Telegram gesture failed: '+e.message;
+ }
 }
 function daysScreen(){
  const v=$('since').value;if(!v)return '<small>Pick a “together since” date below</small>';
@@ -194,8 +223,15 @@ function daysScreen(){
  return '<strong style="font-size:19px">'+Math.max(0,Math.round((today-Date.UTC(y,mo-1,d))/864e5))+' days of us</strong><small style="margin-top:10px">Anniversary in '+Math.round((next-today)/864e5)+'d</small>';
 }
 function screenEyes(){const m=state.mood.toLowerCase();return `<div class="face face-${m}"><div class="eye"><div class="pupil"></div></div><div class="eye"><div class="pupil"></div></div></div><small class="status">${m[0].toUpperCase()+m.slice(1)}   ${state.mode}</small>`;}
+function finishFocus(now){
+ if(!state.timerRunning||now<state.timerEnd)return;
+ state.timerRunning=false;
+ $('simStatus').textContent='Focus complete. Take a break.';
+ if(state.screen==='TIMER')state.screen='EYES';
+}
 function drawScreen(){
  const now=Date.now();
+ finishFocus(now);
  if(state.screen==='BOOT'&&now>=state.bootUntil)state.screen='EYES';
  if((state.screen==='CLOCK'||state.screen==='WEATHER')&&now-state.screenAt>=10000){state.screen='EYES';state.mood='NORMAL';}
  if((state.mood==='HAPPY'||state.mood==='ANGRY')&&now-state.moodAt>=5000)state.mood='NORMAL';
@@ -232,9 +268,9 @@ function drawScreen(){
    screen.innerHTML=w?'<strong>WEATHER</strong><span style="font-size:28px;margin-top:9px">'+w.temperature.toFixed(1)+' °C</span><small>'+escapeHtml(w.name)+' · '+escapeHtml(w.condition)+'</small><small>Humidity '+w.humidity+'% · Wind '+w.wind+' km/h</small>':'<strong>WEATHER</strong><small style="margin-top:16px">Use “Preview weather”</small>';return;
  }
  if(state.screen==='TIMER'){
-   const ms=state.timerRunning?Math.max(0,state.timerEnd-now):25*60*1000;
+   const ms=state.timerEnd-now;
    screen.innerHTML='<span class="timer">'+String(Math.floor(ms/60000)).padStart(2,'0')+':'+String(Math.floor(ms/1000)%60).padStart(2,'0')+'</span><small>'+(state.timerRunning?'focus':'done')+'</small>';
-   if(state.timerRunning&&ms===0){state.timerRunning=false;setTimeout(()=>{if(state.screen==='TIMER')state.screen='EYES';drawScreen();},1800);}return;
+   return;
  }
 }
 // Her last 10 replies, newest first (the server keeps no more than that).
@@ -274,14 +310,15 @@ const locked=m=>m.unlockAt&&Date.parse(m.unlockAt)>Date.now();
 const newestNote=()=>state.messages.filter(m=>!locked(m)).reduce((b,m)=>!b||Date.parse(m.unlockAt||m.createdAt)>=Date.parse(b.unlockAt||b.createdAt)?m:b,null);
 const noteStatus=m=>locked(m)?'Unlocks '+niceTime(m.unlockAt):m.readAt?'Seen '+niceTime(m.readAt):m.read?'Opened':'Not opened';
 async function refresh(){
+ const version=senderVersion;
  if(!$('key').value){$('deviceStatus').textContent='Enter your sender key to sync messages; use “Load sample note” to try the simulator.';return;}
  try{
-   const s=await api('/api/status');renderReplies(s.taps||[]);if(!state.sampleMode){state.messages=s.messages||[];renderHistory();}
+   const s=await api('/api/status');if(version!==senderVersion)return;renderReplies(s.taps||[]);if(!state.sampleMode){state.messages=s.messages||[];renderHistory();}
    const seen=s.lastSeen?Date.now()-new Date(s.lastSeen).getTime():Infinity;
    if(!state.forcedOffline)state.mode=navigator.onLine&&seen<45000?'Online':'Offline';
    drawScreen();
    $('deviceStatus').textContent=s.lastSeen&&seen<45000?'Device checked in '+Math.floor(seen/1000)+' seconds ago. Last reply: '+lastReply(s.taps?.[0])+'.':'Device not checked in recently. Last check-in: '+niceTime(s.lastSeen)+'.';
- }catch(e){if(!state.forcedOffline)state.mode=navigator.onLine?'Online':'Offline';$('deviceStatus').textContent=e.message;drawScreen();}
+ }catch(e){if(version!==senderVersion)return;if(!state.forcedOffline)state.mode=navigator.onLine?'Online':'Offline';$('deviceStatus').textContent=e.message;drawScreen();}
 }
 // ---------- send, edit and delete (only notes she has not opened) ----------
 let editing=null;
@@ -332,7 +369,7 @@ function choose(i){
  }else if(item==='Our days')state.screen='DAYS';
  else if(item==='Clock')state.screen='CLOCK';
  else if(item==='Weather')state.screen='WEATHER';
- else if(item==='Focus'){state.timerRunning=!state.timerRunning;if(state.timerRunning){state.timerEnd=Date.now()+25*60*1000;state.screen='TIMER';}}
+ else if(item==='Focus'){state.timerRunning=!state.timerRunning;if(state.timerRunning){$('simStatus').textContent='';state.timerEnd=Date.now()+25*60*1000;state.screen='TIMER';}}
  state.screenAt=Date.now();
 }
 function simTap(){
@@ -346,6 +383,7 @@ function simTap(){
  drawScreen();
 }
 function simHold(){
+ finishFocus(Date.now());
  state.lastTouchAt=Date.now();
  if(state.screen==='SECRET'||state.screen==='DAYS')state.screen='EYES';
  else if(state.screen==='MENU')choose(state.menuIndex);

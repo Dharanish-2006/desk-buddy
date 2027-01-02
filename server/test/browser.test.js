@@ -177,4 +177,78 @@ test('phone: tap shows the eyes, and leaving closes eyes and menu', { skip }, as
   await page.close();
 });
 
+test('forget clears history, replies and edits even with a sync in flight', { skip }, async () => {
+  const id = await post('clear this note');
+  const page = await open('/', 'desk-buddy-sender-key', SENDER);
+  await page.click('[data-edit="' + id + '"]');
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  await page.route('**/api/status', async route => { await gate; await route.continue(); });
+  const requested = page.waitForRequest('**/api/status');
+  const delayed = page.evaluate(() => refresh());
+  await requested;
+  await page.click('#forget');
+  release();
+  await delayed;
+  assert.equal(await page.locator('#history article, #replies li').count(), 0);
+  assert.equal(await page.inputValue('#text'), '');
+  assert.equal(await page.evaluate(() => newestNote()), null);
+  await page.close();
+});
+
+test('simulated offline replies do not contact Telegram and focus expires away from the timer', { skip }, async () => {
+  const page = await open('/#preview', 'desk-buddy-sender-key', SENDER);
+  let requests = 0;
+  page.on('request', r => { if (r.url().endsWith('/api/simulation/tap')) requests++; });
+  await page.click('#offlineToggle');
+  await page.evaluate(() => { for (const index of [1, 2, 3]) choose(index); });
+  assert.match(await page.innerText('#simStatus'), /No test alert sent/);
+  assert.equal(requests, 0);
+  await page.evaluate(() => { choose(7); simTap(); state.timerEnd = Date.now() - 1; drawScreen(); simHold(); });
+  assert.equal(await page.innerText('.menulist span:nth-child(8)'), 'Focus');
+  assert.match(await page.innerText('#simStatus'), /Take a break/);
+  await page.close();
+});
+
+test('phone: clearing the device key prevents reopening a loaded note', { skip }, async () => {
+  await post('private after logout');
+  const page = await open('/pocket', 'pocket-key', DEVICE);
+  await page.waitForSelector('#mark:has-text("·")');
+  await pick(page, 'settings');
+  await page.fill('#key', '');
+  await page.click('#setup button');
+  await pick(page, 'note');
+  assert.equal(await page.isVisible('#note'), false);
+  assert.equal(await page.evaluate(() => inbox), null);
+  await page.close();
+});
+
+test('phone: inbox updates keep the open drawing and text together and retry failed receipts', { skip }, async () => {
+  const { id } = await s.sender('/api/message', { text: 'first picture', art: 'f'.repeat(64) });
+  const page = await open('/pocket', 'pocket-key', DEVICE);
+  await page.route('**/api/device/read', r => r.fulfill({ status: 500 }), { times: 1 });
+  await pick(page, 'note');
+  await page.waitForSelector('#note');
+  await page.waitForFunction(() => !sending.size);
+  assert.equal((await s.note(id)).read, false);
+  await s.sender('/api/message', { text: 'second picture', art: '8' + '0'.repeat(63) });
+  await page.evaluate(async () => { await sync(); tick(); });
+  await page.waitForFunction(() => !receipts.size);
+  assert.equal((await s.note(id)).read, true);
+  assert.match(await page.innerText('#note'), /first picture/);
+  assert.equal(await page.evaluate(() => $('art').getContext('2d').getImageData(5, 5, 1, 1).data[3]), 255);
+  await page.close();
+});
+
+test('phone: landscape menu starts at Note and scrolls to Close', { skip }, async () => {
+  const page = await open('/pocket', 'pocket-key', DEVICE);
+  await page.setViewportSize({ width: 740, height: 360 });
+  await page.evaluate(() => localStorage.setItem('pocket-since', '2020-01-01'));
+  await hold(page);
+  assert.ok((await page.locator('[data-do=note]').boundingBox()).y >= 0);
+  await page.click('[data-do=close]');
+  assert.equal(await page.isVisible('#menu'), false);
+  await page.close();
+});
+
 test('no script errors on either page', { skip }, () => assert.deepEqual(errors, []));

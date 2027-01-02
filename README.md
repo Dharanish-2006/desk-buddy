@@ -72,8 +72,10 @@ To let a free database sleep, the server saves the device's last check-in at mos
 1. Install Arduino IDE and the Espressif ESP32 board package.
 2. Install **Adafruit ST7735 and ST7789 Library** (accept its Adafruit GFX and BusIO dependencies), **WiFiManager** by tzapu, and **ArduinoJson 7**. For the Wokwi simulator also install **Adafruit ILI9341**.
 3. Copy `firmware/desk_buddy/config.example.h` to `config.h`; set the Render URL and device key.
-4. Select **ESP32C3 Dev Module**, enable **USB CDC On Boot**, then upload.
+4. Select **ESP32C3 Dev Module**, enable **USB CDC On Boot**, and choose **Tools → Partition Scheme → Minimal SPIFFS (1.9MB APP with OTA/128KB SPIFFS)** on the 4 MB board. The colour firmware exceeds the standard 1.25 MiB app partition. Then upload.
 5. If upload fails, hold BOOT while plugging the board in and retry.
+
+For Arduino CLI, run `arduino-cli compile firmware/desk_buddy` from the project root. The included `sketch.yaml` selects the board and partition scheme. Omit `--fqbn` so the CLI uses these settings.
 
 ## Try it without hardware (Wokwi)
 

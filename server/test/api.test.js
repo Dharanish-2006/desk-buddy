@@ -109,6 +109,40 @@ test('one alert when she opens a note, without its text', async () => {
   assert.deepEqual(s.alerts, ['Desk Buddy: she opened your note']);
 });
 
+test('concurrent read receipts send one alert', async () => {
+  const id = await post('read once');
+  s.alerts.length = 0;
+  const responses = await Promise.all(Array.from({ length: 8 }, () => s.device('/api/device/read', { id })));
+  assert.ok(responses.every(r => r.status === 200));
+  await settle();
+  assert.deepEqual(s.alerts, ['Desk Buddy: she opened your note']);
+});
+
+test('a rejected Postgres receipt stays unread and can be retried', { skip: !process.env.TEST_DATABASE_URL }, async () => {
+  const { Client } = require('pg');
+  const pg = new Client({ connectionString: process.env.TEST_DATABASE_URL });
+  const id = await post('retry this receipt');
+  assert.ok(Number.isSafeInteger(id));
+  s.alerts.length = 0;
+  await pg.connect();
+  try {
+    await pg.query('ALTER TABLE desk_buddy_messages ADD CONSTRAINT test_reject_read CHECK (id <> ' + id + ' OR NOT is_read)');
+    try {
+      assert.equal((await s.device('/api/device/read', { id })).status, 500);
+      assert.equal((await s.note(id)).read, false);
+    } finally {
+      await pg.query('ALTER TABLE desk_buddy_messages DROP CONSTRAINT test_reject_read');
+    }
+  } finally {
+    await pg.end();
+  }
+  assert.equal((await s.device('/api/device/read', { id })).status, 200);
+  await settle();
+  await s.restart();
+  assert.ok((await s.note(id)).readAt);
+  assert.deepEqual(s.alerts, ['Desk Buddy: she opened your note']);
+});
+
 test('removed or unknown replies are refused', async () => {
   for (const kind of ['love', 'nonsense', undefined]) {
     assert.equal((await s.device('/api/device/tap', { kind })).status, 400);

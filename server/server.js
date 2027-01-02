@@ -165,11 +165,29 @@ const insertMessage = async (message, replacedId = null) => {
   return Number(result.rows[0].id);
 };
 // Only the note that was actually shown counts as opened.
+const pendingReads = new Map();
 const markRead = async (item) => {
-  if (item.read) return;
-  Object.assign(item, { read: true, readAt: new Date().toISOString() });
-  if (!pool) return save();
-  await pool.query('UPDATE desk_buddy_messages SET is_read = TRUE, read_at = $2 WHERE id = $1', [item.id, item.readAt]);
+  const readAt = new Date().toISOString();
+  if (pool) {
+    const result = await pool.query(
+      'UPDATE desk_buddy_messages SET is_read = TRUE, read_at = $2 WHERE id = $1 AND NOT is_read',
+      [item.id, readAt]);
+    if (!result.rowCount) {
+      const saved = await pool.query('SELECT read_at FROM desk_buddy_messages WHERE id = $1 AND is_read', [item.id]);
+      if (!saved.rowCount) throw new Error('Note unavailable');
+      Object.assign(item, { read: true, readAt: saved.rows[0].read_at?.toISOString() || null });
+      return;
+    }
+    Object.assign(item, { read: true, readAt });
+  } else {
+    const previous = item.readAt;
+    Object.assign(item, { read: true, readAt });
+    try { save(); } catch (e) {
+      Object.assign(item, { read: false, readAt: previous });
+      throw e;
+    }
+  }
+  alertPhone('Desk Buddy: she opened your note');
 };
 
 // The screen font is ASCII only, so swap what phone keyboards add for plain characters.
@@ -213,6 +231,7 @@ const server = http.createServer(async (req, res) => {
         if (body.replaces) {
           old = db.messages.find((m) => m.id === Number(body.replaces));
           if (!old) return send(res, 404, { error: 'That note no longer exists' });
+          if (pendingReads.has(old.id)) return send(res, 409, { error: 'Saving read receipt. Try again shortly.' });
           if (old.read) return send(res, 409, { error: 'She already opened that note' });
           // A note she could already get keeps its place among the others.
           if (!unlockAt && visible().includes(old)) Object.assign(message, { createdAt: old.createdAt, unlockAt: old.unlockAt || null });
@@ -232,6 +251,7 @@ const server = http.createServer(async (req, res) => {
       case 'POST /api/message/delete': {
         const item = db.messages.find((m) => m.id === Number(body.id));
         if (!item) return send(res, 404, { error: 'That note no longer exists' });
+        if (pendingReads.has(item.id)) return send(res, 409, { error: 'Saving read receipt. Try again shortly.' });
         if (item.read) return send(res, 409, { error: 'She already opened that note' });
         db.messages.splice(db.messages.indexOf(item), 1);
         try {
@@ -258,9 +278,11 @@ const server = http.createServer(async (req, res) => {
       case 'POST /api/device/read': {
         const item = visible().find((m) => m.id === Number(body.id));
         if (item && !item.read) {
-          await markRead(item);
-          // No note text: the alert may pop up where others can see it.
-          alertPhone('Desk Buddy: she opened your note');
+          // Concurrent requests share the same write and alert, including its failure.
+          if (!pendingReads.has(item.id)) {
+            pendingReads.set(item.id, markRead(item).finally(() => pendingReads.delete(item.id)));
+          }
+          await pendingReads.get(item.id);
         }
         return send(res, 200, { ok: true });
       }
