@@ -56,11 +56,6 @@ body.light{--bg:#fff6f2;--surface:#fffdfb;--raise:#ffe7e4;--ink:#472536;--muted:
 #unlock{min-width:0;max-width:100%}
 #send .field{grid-template-columns:minmax(0,1fr)}
 @media(max-width:620px){.letterhead{display:block;position:relative}.letterhead h1{max-width:65%;font-size:clamp(1.8rem,7.6vw,2.1rem)}.letterhead svg{position:absolute;right:0;top:-8px;width:32%;max-height:92px}.letterhead .lede{margin-top:20px}.tools button{padding:0 5px;font-size:.8rem}.top{gap:4px}.brand{gap:6px;font-size:1rem}.split{margin-top:20px}}
-.face-happy{position:relative}
-.face-happy .eye{overflow:visible}
-.face-happy .eye::after{content:"";position:absolute;top:22cqw;width:11cqw;height:4cqw;border-radius:50%;background:#ff92a9;left:11cqw}
-.face-happy:after,.face-happy:before{position:absolute;content:"♥";color:#ff5581;left:50%;translate:-50%;top:17cqw;font-size:15cqw;animation:beat .9s infinite}
-.face-happy:before{top:-26cqw;left:18%;font-size:10cqw;text-shadow:49cqw 6cqw #ff92a9;animation:bob 1.5s ease-in-out infinite}
 @keyframes beat{40%{scale:1.22}}
 .heart{animation:beat .9s infinite}
 .presets{display:flex;gap:8px;flex-wrap:wrap}.preset{width:52px;height:52px;padding:0;border-radius:14px}.preset canvas{width:32px;height:32px;image-rendering:pixelated}.preset:hover{border-color:var(--accent)}
@@ -92,13 +87,21 @@ details>summary{cursor:pointer;list-style:none}details>summary::-webkit-details-
 .screenfoot{text-align:center;color:var(--muted);font-size:.8rem;margin-top:12px}
 .clock{font-size:26cqw;line-height:1;letter-spacing:-.06em}.date{font-size:15px;margin-top:14px;color:#7fd8ff}.timer{font-size:26cqw;letter-spacing:-.06em;color:#ffc857}.note{font-size:16px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.45;max-height:100%;overflow:hidden}.note b,.heart{color:#ff5c8a}.heart{font-size:42cqw;line-height:1}.screen small{color:#8a8f98}.screen .art{width:74cqw;height:74cqw;margin:0}.dot{width:6px;height:6px;border-radius:50%;background:#ff8fb3;position:absolute;right:8px;bottom:8px}.screen{position:relative}
 .menulist{width:80%;display:flex;flex-direction:column;font-size:5.4cqw;line-height:1.42}.menulist span{border-radius:8px}.menulist span.on{background:#ff8fb3;color:#000}.screen .menuhint{margin-top:4px;font-size:4.6cqw}
-.face{display:flex;gap:10cqw;translate:calc(var(--lx,0)*5cqw) calc(var(--ly,0)*4cqw);transition:translate .25s var(--ease)}.eye{width:34cqw;height:41.6cqw;background:#7fd8ff;border-radius:11.5cqw;position:relative;overflow:hidden;animation:blink 5.2s infinite}
-.pupil{position:absolute;width:12.5cqw;height:12.5cqw;border-radius:50%;background:#000;left:10.7cqw;top:16cqw;translate:calc(var(--lx,0)*8.5cqw) calc(var(--ly,0)*9cqw);transition:translate .25s var(--ease)}.pupil::after{content:"";position:absolute;width:3.4cqw;height:3.4cqw;border-radius:50%;background:#ffe3ec;right:2cqw;top:2cqw}
-@keyframes blink{0%,45%,49%,100%{scale:1 1}47%{scale:1 .08}}
-.face-angry .eye{background:#ff6b4a}.face-angry .eye:first-child{clip-path:polygon(0 0,100% 46%,100% 100%,0 100%)}.face-angry .eye:last-child{clip-path:polygon(100% 0,100% 100%,0 100%,0 46%)}.face-angry .pupil,.face-sad .pupil{translate:calc(var(--lx,0)*3.5cqw) calc(var(--ly,0)*2.5cqw)}
-.face-sad .eye{background:#5b8def}.face-sad .eye:first-child{clip-path:polygon(100% 0,100% 100%,0 100%,0 46%)}.face-sad .eye:last-child{clip-path:polygon(0 0,100% 46%,100% 100%,0 100%)}.face-sad .pupil{top:22cqw}
-.face-happy .eye{background:none;border-radius:0;animation:none;height:18cqw}.face-happy .eye::before{content:"";position:absolute;left:7cqw;top:5cqw;width:16cqw;height:16cqw;clip-path:polygon(0 0,100% 0,100% 26%,26% 26%,26% 100%,0 100%);border:solid #ff8fb3;border-width:5cqw 0 0 5cqw;border-radius:2cqw;rotate:45deg}.face-happy .pupil{display:none}
-.screen .status{position:absolute;bottom:12px;left:0;right:0;font-size:13px;white-space:pre}
+/* Same 240 x 240 coordinates as drawEyes and drawHappy on the ESP32. */
+.buddyFace{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.gaze,.pupil{transition:translate .25s var(--ease)}
+.gaze{translate:calc(var(--lx,0)*5%) calc(var(--ly,0)*4.167%)}
+.pupil{translate:calc(var(--lx,0)*5%) calc(var(--ly,0)*5.833%)}
+.moody .pupil{translate:calc(var(--lx,0)*2.5%) calc(var(--ly,0)*1.667%)}
+.lids{transform-origin:120px 105px;animation:blink 4s infinite}
+@keyframes blink{0%,45%,50%,100%{scale:1 1}47.5%{scale:1 .08}}
+.beaming{animation:lift .4s ease-in-out,bounce 1.6s ease-in-out infinite}
+@keyframes lift{50%{transform:translateY(-10px)}}
+@keyframes bounce{0%,100%{translate:0 3px}50%{translate:0 -3px}}
+.charm{transform-origin:120px 43px;animation:bounce 1.6s ease-in-out -.8s infinite,pulse .8s ease-in-out infinite}
+.spark{transform-box:fill-box;transform-origin:center;animation:pulse 1.6s ease-in-out infinite}
+.spark:first-child{animation-delay:-.8s}
+@keyframes pulse{0%,100%{scale:1}25%{scale:1.2}75%{scale:.8}}
 .meta{display:flex;justify-content:center;flex-wrap:wrap;gap:6px 18px;margin-top:18px;color:var(--muted);font-size:.85rem}.meta b{color:var(--ink);font-weight:500}
 .offline{color:var(--bad)}
 .controls{display:grid;grid-template-columns:1fr 1fr;gap:8px}.controls .wide{grid-column:1/-1}
@@ -264,7 +267,37 @@ function daysScreen(){
  let next=Date.UTC(n.getFullYear(),mo-1,d);if(next<today)next=Date.UTC(n.getFullYear()+1,mo-1,d);
  return '<strong style="font-size:19px">'+Math.max(0,Math.round((today-Date.UTC(y,mo-1,d))/864e5))+' days of us</strong><small style="margin-top:10px">Anniversary in '+Math.round((next-today)/864e5)+'d</small>';
 }
-function screenEyes(){const m=state.mood.toLowerCase();return `<div class="face face-${m}"><div class="eye"><div class="pupil"></div></div><div class="eye"><div class="pupil"></div></div></div><small class="status">${m[0].toUpperCase()+m.slice(1)}   ${state.mode}</small>`;}
+function screenEyes(){
+ const mood=state.mood,moody=mood==='ANGRY'||mood==='SAD';
+ const svg=content=>`<svg class="buddyFace" viewBox="0 0 240 240" aria-hidden="true" fill="#ffe3ec" stroke-linecap="round">${content}</svg>`;
+ const pair=fn=>[-1,1].map(fn).join('');
+ const cheeks=y=>pair(side=>`<g transform="translate(${120+side*75} ${y})">
+   <ellipse rx="19" ry="10" fill="#fb7699"/>
+   <path d="M-10 3l4-6M-2 3l4-6M6 3l4-6" stroke="#ffe3ec" stroke-width="2.5"/></g>`);
+ if(mood==='HAPPY')return svg(`
+  <g class="beaming">
+   ${pair(side=>`<path class="spark" fill="#ffe09b" d="M${120+side*85} 54q0 10 8 10q-8 0-8 10q0-10-8-10q8 0 8-10"/>`)}
+   <path d="M39 119q25-48 50 0M151 119q25-48 50 0" stroke="#ffe3ec" stroke-width="15" fill="none"/>
+   ${cheeks(142)}
+   <path d="M99 138a21 24 0 0 0 42 0" fill="#b83565"/>
+   <ellipse cx="120" cy="154" rx="13" ry="7" fill="#ff8fb3"/>
+   <path d="M99 135q21 10 42 0" fill="none" stroke="#ffe3ec" stroke-width="7"/>
+  </g>
+  <g class="charm"><path d="M120 43a10 10 0 1 0-20 2l20 21 20-21a10 10 0 1 0-20-2" fill="#ff5c8a"/>
+   <circle cx="110" cy="40" r="3"/></g>`);
+ const color=mood==='ANGRY'?'#ff6b4a':mood==='SAD'?'#5b8def':'#7fd8ff';
+ return svg(`<g class="gaze ${moody?'moody':''}"><g class="lids">
+   ${pair(side=>{
+     const x=120+side*53,y=mood==='SAD'?117:105,tilt=(mood==='ANGRY'?side:-side)*34;
+     return `<rect x="${x-34}" y="63" width="69" height="85" rx="31" fill="${color}"/>
+       <g class="pupil"><circle cx="${x}" cy="${y}" r="19" fill="black"/>
+       <circle cx="${x-6}" cy="${y-7}" r="6"/><circle cx="${x+7}" cy="${y+5}" r="3"/></g>
+       ${moody?`<path d="M${x-tilt} 62H${x+tilt}L${x-tilt} 105Z" fill="black"/>`:''}`;
+   })}</g>
+   ${moody?'':cheeks(164)}
+   <path d="${moody?'M106 168q14-16 28 0':'M102 153q9 14 18 0q9 14 18 0'}" fill="none" stroke="${moody?color:'#ffe3ec'}" stroke-width="7"/>
+ </g>`);
+}
 function finishFocus(now){
  if(!state.timerRunning||now<state.timerEnd)return;
  state.timerRunning=false;
@@ -306,7 +339,7 @@ function drawScreen(){
  if(state.screen==='CLOCK'){
    const d=new Date().toLocaleString('en-GB',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',hour12:false});
    const date=new Date().toLocaleDateString('en-GB',{timeZone:'Asia/Kolkata',day:'2-digit',month:'2-digit',year:'numeric'});
-   screen.innerHTML='<span class="clock">'+d+'</span><span class="date">'+date+'</span>'+(newestNote()&&!newestNote().read?'<span class="dot"></span>':'');return;
+   screen.innerHTML=(state.mode==='Offline'?'<small>Offline</small>':'')+'<span class="clock">'+d+'</span><span class="date">'+date+'</span>'+(newestNote()&&!newestNote().read?'<span class="dot"></span>':'');return;
  }
  if(state.screen==='WEATHER'){
    if(state.forcedOffline||!navigator.onLine){screen.innerHTML='<strong>WEATHER</strong><span style="font-size:20px;margin-top:20px">OFFLINE</span><small style="margin-top:8px">No internet connection</small>';return;}

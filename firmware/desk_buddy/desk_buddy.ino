@@ -42,12 +42,13 @@ const int SCREEN_Y = 0;
 // One byte per pixel (a palette number): 57 KB, half of what full colour would need.
 GFXcanvas8 gfx(240, 240);
 
-enum Colour : uint8_t { C_BLACK, C_TEXT, C_EYE, C_PINK, C_HEART, C_ANGRY, C_SAD, C_GREY, C_AMBER, C_PANEL };
+enum Colour : uint8_t { C_BLACK, C_TEXT, C_EYE, C_PINK, C_HEART, C_ANGRY, C_SAD, C_GREY, C_AMBER, C_PANEL, C_BLUSH, C_SMILE, C_STAR };
 // 0xRRGGBB to the screen's 16-bit format. (A macro on purpose: a function up here
 // would make the Arduino builder declare the others before their types exist.)
 #define rgb(c) (uint16_t)((((c) >> 8) & 0xF800) | (((c) >> 5) & 0x07E0) | (((c) >> 3) & 0x001F))
 const uint16_t PALETTE[] = { rgb(0x000000), rgb(0xFFE3EC), rgb(0x7FD8FF), rgb(0xFF8FB3), rgb(0xFF5C8A),
-  rgb(0xFF6B4A), rgb(0x5B8DEF), rgb(0x8A8F98), rgb(0xFFC857), rgb(0x2A2F3A) };
+  rgb(0xFF6B4A), rgb(0x5B8DEF), rgb(0x8A8F98), rgb(0xFFC857), rgb(0x2A2F3A),
+  rgb(0xFB7699), rgb(0xB83565), rgb(0xFFE09B) };
 
 enum Screen { EYES, CLOCK, WEATHER, TIMER, SECRET, DAYS, MENU };
 // The one menu: hold to open, tap for the next item, hold to choose it.
@@ -368,8 +369,55 @@ void bigTime(const char* s, int y, uint8_t colour) {
   }
 }
 
+// A rounded parabolic stroke. Positive lift makes an arch, negative a smile.
+// The face uses the existing indexed canvas, with no extra frame buffers.
+void faceCurve(int x, int y, int halfWidth, int lift, int radius, uint8_t colour) {
+  int square = halfWidth * halfWidth;
+  for (int dx = -halfWidth; dx <= halfWidth; dx++) {
+    int dy = (abs(lift) * (square - dx * dx) + square / 2) / square;
+    gfx.fillCircle(x + dx, y + (lift > 0 ? -dy : dy), radius, colour);
+  }
+}
+
+void blush(int x, int y) {
+  gfx.fillEllipse(x, y, 19, 10, C_BLUSH);
+  for (int i = -1; i <= 1; i++)
+    thickLine(x + 8 * i - 2, y + 3, x + 8 * i + 2, y - 3, 1, C_TEXT);
+}
+
+void twinkle(int x, int y, int r) {
+  for (int i = -r; i <= r; ++i) {
+    int w = (r - abs(i)) * (r - abs(i)) * 3 / (4 * r);
+    gfx.drawFastHLine(x - w, y + i, 2 * w + 1, C_STAR);
+  }
+}
+
+void drawHappy(unsigned long age) {
+  // The face springs up once on touch, then gently bobs with the heart.
+  float phase = (age % 1600) * (2 * PI / 1600);
+  int dy = lroundf(3 * cosf(phase));
+  if (age < 400) dy -= lroundf(10 * sinf(PI * age / 400));
+  for (int side : {-1, 1}) {
+    faceCurve(120 + side * 56, 119 + dy, 25, 24, 7, C_TEXT);
+    blush(120 + side * 75, 142 + dy);
+    twinkle(120 + side * 85, 64 + dy, 10 + lroundf(side * 3 * sinf(phase)));
+  }
+  // Open smile with a curved tongue and a soft lip.
+  gfx.fillEllipse(120, 140 + dy, 21, 22, C_SMILE);
+  gfx.fillRect(98, 117 + dy, 45, 21, C_BLACK);
+  gfx.fillEllipse(120, 154 + dy, 13, 7, C_PINK);
+  faceCurve(120, 135 + dy, 21, -5, 3, C_TEXT);
+  int r = 10 + lroundf(1.5f * sinf(2 * phase));
+  heart(120, 43 - dy, r);
+  gfx.fillCircle(120 - r, 40 - dy, 3, C_TEXT);
+}
+
 void drawEyes() {
   unsigned long now = millis();
+  if (mood == HAPPY) {
+    drawHappy(now - moodAt);
+    return;
+  }
   if (!nextBlinkAt) nextBlinkAt = now + 1800;
   if (now >= nextBlinkAt) {
     blinkUntil = now + 125;
@@ -385,42 +433,33 @@ void drawEyes() {
   lookX += (gazeX - lookX) * 0.45f;
   lookY += (gazeY - lookY) * 0.45f;
   int ex = lroundf(lookX * 12), ey = lroundf(lookY * 10);
-  if (now < blinkUntil) {
-    thickLine(30 + ex, 110 + ey, 104 + ex, 110 + ey, 4, C_EYE);
-    thickLine(136 + ex, 110 + ey, 210 + ex, 110 + ey, 4, C_EYE);
-  } else if (mood == HAPPY) {
-    thickLine(32, 122, 66, 92, 8, C_PINK);  thickLine(66, 92, 100, 122, 8, C_PINK);
-    thickLine(140, 122, 174, 92, 8, C_PINK); thickLine(174, 92, 208, 122, 8, C_PINK);
-    // Rosy cheeks, a beating heart and two little rising hearts.
-    for (int x : {42, 198}) gfx.fillRoundRect(x - 13, 141, 26, 9, 4, C_PINK);
-    heart(120, 157, (now - moodAt) % 900 < 300 ? 10 : 8);
-    for (int side : {-1, 1}) {
-      int rise = ((now - moodAt + (side > 0 ? 600 : 0)) % 1500) / 25;
-      heart(120 + side * (48 + rise / 2), 76 - rise, 5 - rise / 18, C_PINK);
+  bool moody = mood != NORMAL;
+  uint8_t colour = mood == ANGRY ? C_ANGRY : mood == SAD ? C_SAD : C_EYE;
+  int px = lroundf(lookX * (moody ? 6 : 12));
+  int py = lroundf(lookY * (moody ? 4 : 14)) + (mood == SAD ? 12 : 0);
+  for (int side : {-1, 1}) {
+    int x = 120 + side * 53 + ex, y = 105 + ey;
+    if (now < blinkUntil) {
+      faceCurve(x, y, 28, -4, 4, colour);
+      continue;
     }
-  } else {
-    uint8_t colour = mood == ANGRY ? C_ANGRY : mood == SAD ? C_SAD : C_EYE;
-    gfx.fillRoundRect(26 + ex, 62 + ey, 82, 100, 28, colour);
-    gfx.fillRoundRect(132 + ex, 62 + ey, 82, 100, 28, colour);
-    bool moody = mood == ANGRY || mood == SAD;   // moody eyes wander less
-    int px = ex + lroundf(lookX * (moody ? 8 : 20));
-    int py = ey + lroundf(lookY * (moody ? 6 : 22)) + (mood == SAD ? 16 : 0);
-    gfx.fillCircle(67 + px, 116 + py, 15, C_BLACK);
-    gfx.fillCircle(173 + px, 116 + py, 15, C_BLACK);
-    gfx.fillCircle(72 + px, 110 + py, 4, C_TEXT);
-    gfx.fillCircle(178 + px, 110 + py, 4, C_TEXT);
-    // eyelids: black wedges over the top of each eye
-    if (mood == ANGRY) {
-      gfx.fillTriangle(26 + ex, 61 + ey, 108 + ex, 61 + ey, 108 + ex, 108 + ey, C_BLACK);
-      gfx.fillTriangle(132 + ex, 61 + ey, 214 + ex, 61 + ey, 132 + ex, 108 + ey, C_BLACK);
-    } else if (mood == SAD) {
-      gfx.fillTriangle(26 + ex, 61 + ey, 108 + ex, 61 + ey, 26 + ex, 108 + ey, C_BLACK);
-      gfx.fillTriangle(132 + ex, 61 + ey, 214 + ex, 61 + ey, 214 + ex, 108 + ey, C_BLACK);
+    gfx.fillRoundRect(x - 34, y - 42, 69, 85, 31, colour);
+    gfx.fillCircle(x + px, y + py, 19, C_BLACK);
+    gfx.fillCircle(x + px - 6, y + py - 7, 6, C_TEXT);
+    gfx.fillCircle(x + px + 7, y + py + 5, 3, C_TEXT);
+    if (moody) {
+      int tilt = (mood == ANGRY ? side : -side) * 34;
+      gfx.fillTriangle(x - tilt, y - 43, x + tilt, y - 43, x - tilt, y, C_BLACK);
     }
   }
-  const char* face = mood == HAPPY ? "Happy" : mood == ANGRY ? "Angry" : mood == SAD ? "Sad" : "Normal";
-  String status = String(face) + "   " + (WiFi.status() == WL_CONNECTED ? "Online" : "Offline");
-  centre(status.c_str(), 222, C_GREY, &FreeSans9pt7b);
+  if (!moody) {
+    blush(45 + ex, 164 + ey);
+    blush(195 + ex, 164 + ey);
+    faceCurve(111 + ex, 153 + ey, 9, -7, 3, C_TEXT);
+    faceCurve(129 + ex, 153 + ey, 9, -7, 3, C_TEXT);
+  } else {
+    faceCurve(120 + ex, 168 + ey, 14, 8, 3, colour);
+  }
 }
 
 void weatherIcon(int code, int x, int y) {
@@ -523,6 +562,7 @@ void drawClock(const tm& t, bool synced) {
     strftime(hm, sizeof hm, "%H:%M", &t);
     strftime(date, sizeof date, "%a %d %b", &t);
   }
+  if (WiFi.status() != WL_CONNECTED) centre("Offline", 32, C_GREY, &FreeSans9pt7b);
   bigTime(hm, 62, C_TEXT);
   centre(date, 190, C_EYE);
   if (unread) gfx.fillCircle(233, 233, 2, C_PINK);   // the only hint: one tiny dot
